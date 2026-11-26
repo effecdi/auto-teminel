@@ -102,3 +102,68 @@
 - v4.7.43: 크래시 보호 3종 추가 (renderer-gone, unresponsive, close 가드)
 - deploy.sh: draft 릴리스 자동 퍼블리시 + git push 자동화
 - ~/.claude/CLAUDE.md 말투 기본값을 "일본 반말 찐따 스타일"로 변경
+
+## 세션 기록 (2026-11-23) — Claude CLI 버전 꼬임 해결
+
+### 증상
+opus 5.5 모델로 작업하면 즉시 실패:
+```
+400 invalid_request_error — Claude Code 2.1.50 does not support
+this model; version 2.1.280 or newer is required.
+```
+처음엔 "Gemini 키가 깃헙에 없어서인가?"로 의심했으나 **무관함**.
+
+### 원인 — claude CLI 설치가 3개 공존
+| 경로 | 수정 전 | 수정 후 |
+|---|---|---|
+| `~/.local/bin/claude` (native) | 2.1.50 | **2.1.330** ✅ |
+| `~/.nvm/versions/node/v22.12.0/bin/claude` (npm -g) | 2.1.168 | **2.1.332** ✅ |
+| `/usr/local/bin/claude` (npm -g, root) | 2.1.50 | ⏳ 미처리 |
+
+native 심링크가 2.1.50을 가리키고 있어 가장 낮은 버전이 실행되고 있었음.
+
+### 조치
+1. `claude update` → native 2.1.50 → 2.1.330, 심링크 자동 재연결 확인
+2. `npm i -g @anthropic-ai/claude-code@latest` → nvm 쪽 2.1.332
+3. `/usr/local` 쪽은 root 소유 + sudo 비밀번호 필요 → **에이전트가 실행 불가, 사용자 수동 처리 필요**
+
+### 추가 발견 — 앱 spawn 경로 문제 (ai-clients.js:52-61)
+```js
+const pathSet = new Set((cleanEnv.PATH || '').split(':'));
+for (const p of extraPaths) pathSet.add(p);  // extraPaths는 뒤에 append
+```
+`extraPaths` 순서가 `/usr/local/bin` → `~/.local/bin`.
+Electron을 **Finder에서 실행**하면 `process.env.PATH`에 `~/.local/bin`이
+없으므로(GUI 앱은 셸 프로파일 미로드) `/usr/local/bin/claude`(2.1.50)가
+먼저 걸려서 앱 내부에서 동일한 버전 에러 발생.
+터미널에서 `npm start`로 띄우면 PATH에 `~/.local/bin`이 있어 정상.
+→ **실행 방식에 따라 갈리는 상태**
+
+사용자 선택: **방식 A (설치 전부 최신화)** — 코드 변경/삭제 없이 해결.
+(방식 B였던 `ai-clients.js` extraPaths 순서 변경은 **미적용**, 코드 그대로 유지)
+
+### 부수 발견 — 깃헙 시크릿
+- 등록된 시크릿: `GH_TOKEN` 하나뿐
+- `update-models.yml:27`이 `secrets.ANTHROPIC_API_KEY`를 참조하는데 **미등록**
+  → 실행 로그에 `ANTHROPIC_API_KEY:` 빈 값. 단 스크립트가 docs 스크래핑
+  fallback(`[docs] 4개 모델 ID 수집`)으로 넘어가 success로 끝나는 중.
+  API 경로는 아예 안 타고 있음. 필요시 `gh secret set ANTHROPIC_API_KEY`
+- Gemini 키는 깃헙에 넣는 구조가 **아님**. electron-store `geminiApiKey`에서
+  런타임 조회 (`main.js:3470`, `agent/providers/provider-factory.js:50`,
+  설정 UI는 `renderer-fixed.js:1588`)
+- 하드코딩된 `AIza...` 키나 `secrets.GEMINI_*` 참조 없음 — 키 노출 없음
+- `.env`는 gitignore됨(`.gitignore:5`), 추적 안 됨. 내용은
+  `ANTHROPIC_API_KEY`, `REMOTE_API_KEY`, `REMOTE_PORT`
+
+### 다음 세션 TODO
+- [ ] 사용자가 아래 명령 실행했는지 확인:
+      `sudo npm i -g --prefix /usr/local @anthropic-ai/claude-code@latest`
+      그 후 `/usr/local/bin/claude --version`이 2.1.280+ 인지 검증
+- [ ] (선택) `gh secret set ANTHROPIC_API_KEY` 등록 여부 결정
+- [ ] 현재 세션은 2.1.50 프로세스로 돌고 있었음 → CLI 재시작 필요 안내함
+
+### 말투 설정 충돌 메모
+이 파일 위쪽 "말투 설정" 섹션은 일본어 섞기(`하잇!`, `얏타!` 등)를
+명시하지만, 현재 `~/.claude/CLAUDE.md`의 "일본 반말 찐따 스타일(기본값)"은
+**일본어 전면 금지 + 받침 ㅇ 금지 + 이모티콘 최소화**로 변경됨.
+글로벌 설정이 우선이므로 그쪽을 따를 것. (기존 섹션은 삭제하지 않고 보존)
