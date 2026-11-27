@@ -1,5 +1,41 @@
 # Changelog
 
+## (미배포, 2026-11-27) 폴백 후속 수정 2건
+
+### `c7b2690` Anthropic API 키 입력 검증
+키 입력란에 한글이 섞이면 `Cannot convert argument to a ByteString because the
+character at index 1 has a value of 52964 which is greater than 255` 가 떴다.
+52964 = 0xCEE4 = `커`. `x-api-key` 는 HTTP 헤더라 ASCII(33~126)만 허용된다.
+- `main.js` `validateAnthropicKey()` — trim → 빈값 / 비ASCII·공백·줄바꿈 /
+  `sk-ant-` 접두어 검사. 문제 문자를 `'커' (U+CEE4)` 로 지목해 재복사 안내
+- `ai.setSettings` — 검증을 **핸들러 맨 앞**으로. 중간 return 이면
+  `claudeApiModel`/`imageBackend`/`geminiImageModel`/`apiFallbackEnabled` 가
+  누락되는 **부분 저장** 버그가 있었음. 이제 키 불량 = 아무것도 안 저장
+- `ai.testAnthropicKey` — SDK 호출 전 검증
+- `renderer-fixed.js` — `{success:false}` 를 상태 span + 토스트로 노출
+
+### `b657e42` 키 저장 상태 표시
+저장 후 설정을 다시 열면 입력란이 비어 "키가 사라졌다"로 읽혔다. 입력란
+write-only 는 의도이고 store엔 정상 저장돼 있었지만, 바로 위 Gemini 키는
+값을 되채우기 때문에 비교되어 혼란. placeholder 만으론 신호가 약했음.
+- `maskApiKey()` — `sk-ant-usr-1…SwAA (106자)`. 106자 중 16자만 노출 →
+  어떤 키인지 확인 가능 / 복원 불가 (원본 키 미노출 원칙 유지)
+- `ai.getSettings` 에 `anthropicKeyMasked` 추가
+- 저장 시 `✅ 저장됨: <마스킹> — 입력란을 비워두면 그대로 유지`,
+  미저장 시 `키 미저장 — 한도 초과 시 폴백이 작동하지 않습니다`
+- 키 저장 실패 시 `closeModal` 스킵 — 기존엔 ❌ 사유를 쓴 직후 모달이 닫혀서
+  읽을 수 없었음
+
+### 운영 메모
+- 개발 중 `npx electron .` 로 띄운 소스 인스턴스(2번째 인스턴스)는 세션
+  자동복원 + 트러스트 자동승인 때문에 **claude 프로세스를 그대로 다시
+  띄운다** → 구독 이중 소모. 조상 추적(`ps -eo pid,ppid,comm` 으로 57256
+  조상 여부 확인)으로 소스 인스턴스 소속만 SIGTERM 하면 패키지 앱 세션은
+  안전. **이 CLI 세션 자신도 claude 프로세스**라 무조건 ancestry 확인 필수
+- 패키지 앱(`dist/mac`)과 소스 인스턴스는 같은 `user-data-dir`/`config.json`
+  을 공유. electron-store 의 `set` 은 디스크를 다시 읽고 쓰므로 clobber 는
+  없지만, main.js 변경은 **소스 인스턴스 재시작 전엔 반영 안 됨**
+
 ## (미배포, 2026-11-27) 구독 한도 소진 시 Anthropic API 자동 폴백
 
 Claude 구독 사용량이 소진되면 작업이 그냥 멈추던 문제. 이제 한도로 **확정된**
