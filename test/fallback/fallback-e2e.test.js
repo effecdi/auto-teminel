@@ -36,16 +36,29 @@ const makeStore = (init) => {
     return { get: (k, d) => (m.has(k) ? m.get(k) : d), set: (k, v) => m.set(k, v), _m: m };
 };
 
-const run = (mode, store) => new Promise((resolve) => {
+// `reading` (optional) is a usage-meter result injected after init, used to
+// exercise the proactive threshold path.
+const run = (mode, store, reading) => new Promise((resolve) => {
     process.env.FAKE_MODE = mode;
-    rt.initFallbackRuntime({ store, broadcast: () => {} });
+    const notes = [];
+    rt.initFallbackRuntime({ store, broadcast: (ch, p) => notes.push({ ch, p }) });
+    if (reading) rt.noteUsageReading(reading);
     const before = apiCalls;
     let tokens = '';
+    const fin = (o) => resolve({ ...o, tokens, api: apiCalls - before, store, notes });
     streamClaudeWithFallback([{ role: 'user', content: '안녕' }], {
         onToken: (t) => { tokens += t; },
-        onComplete: (text) => resolve({ kind: 'complete', text, tokens, api: apiCalls - before, store }),
-        onError: (err) => resolve({ kind: 'error', text: err.message, tokens, api: apiCalls - before, store }),
+        onComplete: (text) => fin({ kind: 'complete', text }),
+        onError: (err) => fin({ kind: 'error', text: err.message }),
     }, {});
+});
+
+/** A fresh, parsed subscription reading at `percent`. */
+const meterAt = (percent, extra = {}) => ({
+    ok: true, subscription: true,
+    gatePercent: percent, gateLabel: 'Current week (all models)',
+    gateResetsRaw: 'Dec 3 at 3pm', gateResetsAt: Date.now() + 5 * 86400e3,
+    windows: [], checkedAt: Date.now(), ...extra,
 });
 
 let fail = 0;
@@ -100,6 +113,45 @@ const check = (name, cond, extra) => {
     s = makeStore({ ...KEY, claudeCliLimitUntil: 0 });
     r = await run('ok', s);
     check('정상 응답 → API 호출 0', r.api === 0 && r.kind === 'complete', `api=${r.api} kind=${r.kind} text=${JSON.stringify(String(r.text).slice(0, 20))}`);
+
+    // --- 선점(proactive) 경로 -------------------------------------------------
+    // CLI가 정상 응답하는 상황에서도 사용량이 임계값을 넘으면 API로 가야 한다.
+    // 가짜 claude를 못 찾는 PATH로 돌려서 "CLI를 아예 실행하지 않았음"까지 증명한다.
+    const NOPATH = path.join(os.tmpdir(), 'nonexistent-bin-' + Date.now());
+
+    // 9) 임계값 도달 → CLI 실행 없이 API
+    s = makeStore({ ...KEY, usageFallbackThreshold: 90 });
+    let saved = process.env.PATH;
+    process.env.PATH = NOPATH;
+    r = await run('ok', s, meterAt(96));
+    process.env.PATH = saved;
+    check('사용량 96% ≥ 90% → CLI 미실행, API', r.kind === 'complete' && r.api === 1,
+        `api=${r.api} kind=${r.kind} text=${JSON.stringify(String(r.text).slice(0, 12))}`);
+    check('  알림에 퍼센트/임계값 표시',
+        r.notes.some(n => n.ch === 'ai.backendFallback' && /96%/.test(n.p.detail || '') && n.p.reason === 'usage-threshold'),
+        JSON.stringify((r.notes.find(n => n.ch === 'ai.backendFallback') || {}).p || {}).slice(0, 140));
+    check('  선점은 쿨다운을 쓰지 않음', Number(s.get('claudeCliLimitUntil', 0)) === 0,
+        `until=${s.get('claudeCliLimitUntil', 0)} (계측기가 진실의 원천)`);
+
+    // 10) 임계값 미달 → CLI 그대로 (API 호출 0)
+    s = makeStore({ ...KEY, usageFallbackThreshold: 90 });
+    r = await run('ok', s, meterAt(43));
+    check('사용량 43% → CLI 유지, API 호출 0', r.kind === 'complete' && r.api === 0, `api=${r.api}`);
+
+    // 11) 과금 안전: 키 없으면 100%여도 CLI로 간다
+    s = makeStore({ usageFallbackThreshold: 90 });
+    r = await run('ok', s, meterAt(100));
+    check('키 없음 + 100% → API 호출 0', r.api === 0, `api=${r.api} kind=${r.kind}`);
+
+    // 12) 측정 실패가 100%로 둔갑하지 않음
+    s = makeStore({ ...KEY, usageFallbackThreshold: 90 });
+    r = await run('ok', s, { ok: false, reason: 'no-windows', gatePercent: null, checkedAt: Date.now() });
+    check('계측 실패 → CLI 유지, API 호출 0', r.kind === 'complete' && r.api === 0, `api=${r.api}`);
+
+    // 13) 오래된 측정값으로는 선점 안 함
+    s = makeStore({ ...KEY, usageFallbackThreshold: 90 });
+    r = await run('ok', s, meterAt(100, { checkedAt: Date.now() - 31 * 60 * 1000 }));
+    check('31분 전 측정값 → CLI 유지, API 호출 0', r.kind === 'complete' && r.api === 0, `api=${r.api}`);
 
     console.log(`\n=== ${fail === 0 ? '전부 통과' : fail + '건 실패'} (총 API 스텁 호출 ${apiCalls}회, 실제 과금 0) ===`);
     process.exit(fail ? 1 : 0);

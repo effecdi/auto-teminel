@@ -188,6 +188,20 @@ function register({ ipcMain, getMainWindow, store }) {
                     });
                     emit('status', { phase: 'fallback', backend: 'api', reason: 'cooldown' });
                     await runOrchestrator(fbrt.getApiKey());
+                } else if (fbrt.evaluatePreempt().preempt) {
+                    // The usage meter says the subscription window is (nearly)
+                    // full. Move over before the CLI starts erroring.
+                    const pre = fbrt.evaluatePreempt();
+                    const u = fbrt.getUsageReading() || {};
+                    fbrt.notifyFallback({
+                        from: 'cli', to: 'api', runId, reason: 'usage-threshold',
+                        resetAt: u.resetsAt || null,
+                        quiet: !fbrt.claimPreemptNotice(),
+                        detail: `구독 사용량 ${pre.percent}% (임계값 ${pre.threshold}%) — API 키로 전환했습니다.`
+                            + (u.resetsRaw ? ` 한도 초기화: ${u.resetsRaw}` : ''),
+                    });
+                    emit('status', { phase: 'fallback', backend: 'api', reason: 'usage-threshold' });
+                    await runOrchestrator(fbrt.getApiKey());
                 } else {
                     startCliAgent();
                 }

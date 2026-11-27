@@ -90,7 +90,9 @@ function streamClaudeWithFallback(history, callbacks, options = {}) {
             resetAt: cls ? cls.resetAt : null, cooldownUntil: until,
             partialDiscarded: streamedChars > 0,
             quiet: !!opts.quiet,
-            detail: (cls && cls.matched) || '',
+            // Preempt passes a human-readable reason; the reactive path has only
+            // the matched pattern to show.
+            detail: opts.detail || (cls && cls.matched) || '',
         });
 
         // Only visible when tokens already streamed; normally streamedChars is 0
@@ -126,6 +128,26 @@ function streamClaudeWithFallback(history, callbacks, options = {}) {
         console.log(`[fallback] cooldown active until ${new Date(until).toISOString()} — going straight to API`);
         goApi({ reason: 'usage-limit', resetAt: until, matched: 'cooldown', raw: rt.state().raw },
               { quiet: true, skipNote: true });
+        return handle;
+    }
+
+    // Proactive fast path: the usage meter says the subscription window is
+    // (nearly) full, so move over before the CLI starts erroring. No cooldown is
+    // recorded here — the meter is the source of truth and it re-reads on a
+    // timer, so when the window resets the CLI comes back on its own.
+    const pre = rt.evaluatePreempt();
+    if (pre.preempt) {
+        console.log(`[fallback] usage ${pre.percent}% >= ${pre.threshold}% — going straight to API (preempt)`);
+        const u = rt.getUsageReading() || {};
+        goApi(
+            { reason: 'usage-threshold', resetAt: u.resetsAt || null, matched: `${pre.percent}%/${pre.threshold}%`, raw: '' },
+            {
+                quiet: !rt.claimPreemptNotice(),
+                skipNote: true,
+                detail: `구독 사용량 ${pre.percent}% (임계값 ${pre.threshold}%) — API 키로 전환했습니다.`
+                    + (u.resetsRaw ? ` 한도 초기화: ${u.resetsRaw}` : ''),
+            }
+        );
         return handle;
     }
 

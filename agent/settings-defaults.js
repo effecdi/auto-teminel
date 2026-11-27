@@ -18,6 +18,11 @@ const AGENT_V2_DEFAULTS = {
     // decision; the effective cost gate is whether anthropicApiKey is set — with
     // no key this does nothing and the limit error surfaces as before.
     apiFallbackEnabled: true,
+    // Subscription usage % at which work moves to the API *before* the CLI starts
+    // failing. Clamped to 50-100 in fallback-runtime. Only takes effect when
+    // apiFallbackEnabled is on AND a key is set AND the usage meter can actually
+    // read a fresh subscription percentage.
+    usageFallbackThreshold: 95,
 };
 
 /**
@@ -36,6 +41,7 @@ function initAgentV2Defaults(store) {
         agentV2Enabled: store.get('agentV2Enabled', AGENT_V2_DEFAULTS.agentV2Enabled),
         claudeMode: store.get('claudeMode', AGENT_V2_DEFAULTS.claudeMode),
         apiFallbackEnabled: store.get('apiFallbackEnabled', AGENT_V2_DEFAULTS.apiFallbackEnabled),
+        usageFallbackThreshold: store.get('usageFallbackThreshold', AGENT_V2_DEFAULTS.usageFallbackThreshold),
     };
 }
 
