@@ -3499,6 +3499,11 @@ ipcMain.handle('ai.getSettings', () => {
         // agentV2 Stage 6: image generation backend + optional Gemini image model override.
         imageBackend: store.get('imageBackend', 'gemini'),
         geminiImageModel: store.get('geminiImageModel', ''),
+        // Usage-limit -> API fallback. Default ON; the real cost gate is whether
+        // anthropicApiKey is set (see agent/fallback-runtime.js).
+        apiFallbackEnabled: store.get('apiFallbackEnabled', true) === true,
+        cliLimitUntil: Number(store.get('claudeCliLimitUntil', 0)) || 0,
+        cliLimitReason: store.get('claudeCliLimitReason', ''),
     };
 });
 
@@ -3541,7 +3546,64 @@ ipcMain.handle('ai.setSettings', (event, settings) => {
     if (settings.claudeApiModel !== undefined) store.set('claudeApiModel', settings.claudeApiModel);
     if (settings.imageBackend === 'gemini' || settings.imageBackend === 'chatgpt-web') store.set('imageBackend', settings.imageBackend);
     if (settings.geminiImageModel !== undefined) store.set('geminiImageModel', settings.geminiImageModel);
+    if (settings.apiFallbackEnabled !== undefined) store.set('apiFallbackEnabled', settings.apiFallbackEnabled === true);
     return { success: true };
+});
+
+// --- Usage-limit -> API fallback controls -------------------------------------
+
+// Snapshot for the settings UI. Never includes the raw API key.
+ipcMain.handle('ai.getFallbackState', () => {
+    try {
+        return require('./agent/fallback-runtime').state();
+    } catch (e) {
+        return { error: e && e.message ? e.message : String(e) };
+    }
+});
+
+// Manually end the CLI cooldown so the next request retries the subscription.
+ipcMain.handle('ai.clearCliCooldown', () => {
+    try {
+        require('./agent/fallback-runtime').clearCooldown('user');
+        return { success: true };
+    } catch (e) {
+        return { success: false, error: e && e.message ? e.message : String(e) };
+    }
+});
+
+// Validate an Anthropic API key + model id with the cheapest possible call
+// (max_tokens:1). Uses the passed-in key if present so the user can test
+// BEFORE saving; otherwise falls back to the stored one.
+ipcMain.handle('ai.testAnthropicKey', async (event, payload = {}) => {
+    const apiKey = (payload && payload.apiKey) || store.get('anthropicApiKey', '');
+    if (!apiKey) return { ok: false, error: 'API 키가 없습니다. 키를 입력하고 다시 테스트하세요.' };
+
+    let model = (payload && payload.model) || store.get('claudeApiModel', '');
+    if (!model) {
+        // Read the provider's own default so this test validates the exact model
+        // id the fallback will actually use.
+        try {
+            const { ClaudeApiProvider } = require('./agent/providers/claude-api-provider');
+            model = new ClaudeApiProvider('probe').model;
+        } catch (_) {}
+    }
+    if (!model) return { ok: false, error: '모델 ID를 확인할 수 없습니다.' };
+
+    try {
+        const SDK = require('@anthropic-ai/sdk');
+        const Anthropic = SDK.Anthropic || SDK.default || SDK;
+        const client = new Anthropic({ apiKey });
+        await client.messages.create({
+            model,
+            max_tokens: 1,
+            messages: [{ role: 'user', content: 'ping' }],
+        });
+        return { ok: true, model };
+    } catch (e) {
+        const msg = e && e.message ? e.message : String(e);
+        const status = e && e.status ? e.status : null;
+        return { ok: false, model, status, error: msg.slice(0, 500) };
+    }
 });
 
 // ===================================================================
