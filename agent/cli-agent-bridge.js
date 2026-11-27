@@ -74,6 +74,11 @@ function runCliAgent(task, emit) {
     let fullText = '';
     let stderr = '';
     let done = false;
+    // Additive diagnostics for usage-limit detection. Only ever read by the
+    // agentV2 fallback path; existing consumers ignore the extra `diag` field.
+    let sawErrorResult = false;
+    let resultSubtype = '';
+    let resultText = '';
 
     const finish = (fn) => { if (done) return; done = true; clearTimeout(timer); try { proc.kill('SIGTERM'); } catch (_) {} fn(); };
     let timer = setTimeout(() => finish(() => emit('error', { message: 'CLI 응답 타임아웃(180초)' })), INACTIVITY_TIMEOUT);
@@ -85,6 +90,13 @@ function runCliAgent(task, emit) {
     }
 
     const handleEvent = (event) => {
+        // Additive: the CLI can report a usage limit through the `result` event
+        // rather than stderr, so record it without altering any branch below.
+        if (event.type === 'result') {
+            if (event.is_error) sawErrorResult = true;
+            if (event.subtype) resultSubtype = String(event.subtype);
+            if (typeof event.result === 'string') resultText = event.result;
+        }
         if (event.type === 'content_block_delta' && event.delta && event.delta.text) {
             fullText += event.delta.text; emit('token', { text: event.delta.text });
         } else if (event.type === 'assistant' && event.message && Array.isArray(event.message.content)) {
@@ -119,8 +131,9 @@ function runCliAgent(task, emit) {
     proc.stderr.on('data', (d) => { bump(); stderr += d.toString(); });
     proc.on('error', (err) => finish(() => emit('error', { message: err.message })));
     proc.on('close', (code) => finish(() => {
-        if (code === 0 || fullText) emit('done', { stopReason: 'end_turn' });
-        else emit('error', { message: stderr.slice(0, 500) || `claude CLI exited ${code}` });
+        const diag = { exitCode: code, stderr, sawErrorResult, resultSubtype, text: resultText, hadText: !!fullText };
+        if (code === 0 || fullText) emit('done', { stopReason: 'end_turn', diag });
+        else emit('error', { message: stderr.slice(0, 500) || `claude CLI exited ${code}`, diag });
     }));
 
     proc.stdin.write(prompt);

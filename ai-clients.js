@@ -91,6 +91,10 @@ function streamClaude(history, callbacks, options) {
     let errorText = '';
     let buffer = '';
     let aborted = false;
+    // Additive diagnostics for usage-limit detection. Existing callers never see
+    // these; they are only forwarded as an extra callback argument below.
+    let sawErrorResult = false;
+    let resultSubtype = '';
 
     // Inactivity timeout: if no data for 120s, kill the process
     const INACTIVITY_TIMEOUT = 120000;
@@ -131,6 +135,14 @@ function streamClaude(history, callbacks, options) {
 
             try {
                 const event = JSON.parse(trimmed);
+
+                // Additive: record result-event error flags. The existing
+                // `result` branch below requires event.result to be truthy, so
+                // it misses {type:'result', is_error:true} with no payload.
+                if (event.type === 'result') {
+                    if (event.is_error) sawErrorResult = true;
+                    if (event.subtype) resultSubtype = String(event.subtype);
+                }
 
                 if (event.type === 'content_block_delta' && event.delta) {
                     const text = event.delta.text;
@@ -212,6 +224,11 @@ function streamClaude(history, callbacks, options) {
         clearTimeout(inactivityTimer);
         if (aborted) return;
 
+        // Additive: diagnostics passed as an extra (2nd) callback argument so a
+        // wrapper can tell a subscription usage-limit apart from any other
+        // failure. Existing callers ignore extra arguments.
+        const diag = { exitCode: code, stderr: errorText, sawErrorResult, resultSubtype };
+
         // Flush remaining buffer
         if (buffer.trim()) {
             try {
@@ -229,13 +246,13 @@ function streamClaude(history, callbacks, options) {
         }
 
         if (fullText) {
-            callbacks.onComplete(fullText);
+            callbacks.onComplete(fullText, diag);
         } else if (code === 0) {
             // Code 0 = successful exit but no text extracted — treat as empty response, not error
             console.log('[streamClaude] CLI exited with code 0 but no text parsed. stderr:', errorText.substring(0, 300));
-            callbacks.onComplete('');
+            callbacks.onComplete('', diag);
         } else {
-            callbacks.onError(new Error(errorText || `claude CLI exited with code ${code}`));
+            callbacks.onError(new Error(errorText || `claude CLI exited with code ${code}`), diag);
         }
     });
 
