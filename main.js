@@ -979,6 +979,10 @@ app.whenReady().then(() => {
             },
         });
     } catch (e) { console.error('[fallback] initFallbackRuntime failed:', e); }
+    // Subscription usage poller: feeds fallback-runtime so work can move to the
+    // API *before* the CLI starts erroring. Costs nothing (`/usage` is handled
+    // client-side: 0 tokens, 0 API calls), so a timer is safe.
+    try { startUsagePoller(); } catch (e) { console.error('[usage] poller start failed:', e); }
     // Stage 3 — register agentv2.* IPC (agent loop, tools, approvals). UI stays behind agentV2Enabled (default off).
     try { registerAgentV2({ ipcMain, getMainWindow: () => mainWindow, store }); } catch (e) { console.error('[agentV2] IPC register failed:', e); }
 
@@ -3508,6 +3512,12 @@ ipcMain.handle('ai.getSettings', () => {
         apiFallbackEnabled: store.get('apiFallbackEnabled', true) === true,
         cliLimitUntil: Number(store.get('claudeCliLimitUntil', 0)) || 0,
         cliLimitReason: store.get('claudeCliLimitReason', ''),
+        // Subscription % at which work pre-emptively moves to the API. Read via
+        // fallback-runtime so the UI shows the same clamped value the gate uses.
+        usageFallbackThreshold: (() => {
+            try { return require('./agent/fallback-runtime').getUsageThreshold(); }
+            catch (_) { return Number(store.get('usageFallbackThreshold', 95)) || 95; }
+        })(),
     };
 });
 
@@ -3563,6 +3573,12 @@ ipcMain.handle('ai.setSettings', (event, settings) => {
     if (settings.imageBackend === 'gemini' || settings.imageBackend === 'chatgpt-web') store.set('imageBackend', settings.imageBackend);
     if (settings.geminiImageModel !== undefined) store.set('geminiImageModel', settings.geminiImageModel);
     if (settings.apiFallbackEnabled !== undefined) store.set('apiFallbackEnabled', settings.apiFallbackEnabled === true);
+    if (settings.usageFallbackThreshold !== undefined) {
+        // Clamped again in fallback-runtime.getUsageThreshold(); storing a sane
+        // value here just keeps the settings file readable.
+        const n = Number(settings.usageFallbackThreshold);
+        if (Number.isFinite(n)) store.set('usageFallbackThreshold', Math.min(100, Math.max(50, Math.round(n))));
+    }
     return { success: true };
 });
 
@@ -3610,6 +3626,73 @@ function validateAnthropicKey(raw) {
     }
     return { ok: true, key };
 }
+
+// ---- subscription usage poller ---------------------------------------------
+// Reads `claude -p "/usage"` on a timer and hands the result to
+// fallback-runtime, which decides whether to pre-empt the CLI.
+//
+// Polling is free: the /usage slash command is handled client-side (verified
+// total_cost_usd 0, num_turns 0, all token counts 0, duration_api_ms 0).
+
+const USAGE_POLL_MS = 10 * 60 * 1000; // 10 min; the runtime treats >30 min as stale
+let usagePollTimer = null;
+
+/**
+ * Run one probe and push it into fallback-runtime + the UI.
+ * Never throws; a failed read means "unknown", which keeps work on the CLI.
+ * @param {string} why for the log line
+ * @param {boolean} [force] bypass the meter's own TTL cache
+ */
+async function pollUsageOnce(why = 'timer', force = false) {
+    try {
+        const meter = require('./agent/usage-meter');
+        const fbrt = require('./agent/fallback-runtime');
+        const reading = await meter.readUsage({ force });
+        fbrt.noteUsageReading(reading);
+
+        if (reading.ok) {
+            console.log(`[usage] ${why}: ${reading.gatePercent}% (${reading.gateLabel}) · resets ${reading.gateResetsRaw || '?'}`);
+        } else {
+            console.log(`[usage] ${why}: 읽기 실패 (${reading.reason}${reading.detail ? ' — ' + reading.detail : ''}) — CLI 계속 사용`);
+        }
+
+        // Let the settings screen update live, and warn once when the threshold
+        // is crossed so the switch isn't silent.
+        const st = fbrt.state();
+        for (const w of BrowserWindow.getAllWindows()) {
+            if (w.isDestroyed()) continue;
+            try { w.webContents.send('ai.usageUpdated', st); } catch (_) {}
+        }
+        return st;
+    } catch (e) {
+        console.error('[usage] poll failed:', e && e.message ? e.message : e);
+        return null;
+    }
+}
+
+function startUsagePoller() {
+    if (usagePollTimer) return;
+    // Slight delay so the probe doesn't compete with window creation.
+    setTimeout(() => { pollUsageOnce('startup', true); }, 8000);
+    usagePollTimer = setInterval(() => { pollUsageOnce('timer', true); }, USAGE_POLL_MS);
+    if (usagePollTimer.unref) usagePollTimer.unref();
+    console.log(`[usage] poller started (${USAGE_POLL_MS / 60000}분 간격, 비용 0)`);
+}
+
+// Current usage for the settings UI. `refresh: true` re-runs the CLI probe.
+ipcMain.handle('ai.getUsage', async (event, payload = {}) => {
+    try {
+        const fbrt = require('./agent/fallback-runtime');
+        if (payload && payload.refresh) {
+            const st = await pollUsageOnce('manual', true);
+            return st || fbrt.state();
+        }
+        // Cached: never spawns, so opening settings stays instant.
+        return fbrt.state();
+    } catch (e) {
+        return { error: e && e.message ? e.message : String(e) };
+    }
+});
 
 // Snapshot for the settings UI. Never includes the raw API key.
 ipcMain.handle('ai.getFallbackState', () => {
