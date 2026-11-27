@@ -1612,7 +1612,17 @@ async function saveSettings() {
     // wipe the key. Deletion goes through clearAnthropicKey() only.
     const anthropicApiKeyInput = document.getElementById('anthropicApiKey').value.trim();
     if (anthropicApiKeyInput) aiPayload.anthropicApiKey = anthropicApiKeyInput;
-    await ipcRenderer.invoke('ai.setSettings', aiPayload);
+    const aiSaveResult = await ipcRenderer.invoke('ai.setSettings', aiPayload);
+    // A rejected key is NOT stored, so say so instead of letting the user believe
+    // the fallback is armed.
+    if (aiSaveResult && aiSaveResult.success === false) {
+        const statusEl = document.getElementById('anthropicKeyStatus');
+        if (statusEl) {
+            statusEl.textContent = `❌ ${aiSaveResult.error || '키 저장 실패'}`;
+            statusEl.style.color = 'var(--error, #e05a5a)';
+        }
+        showToast(`Anthropic 키 저장 실패: ${aiSaveResult.error || '알 수 없음'}`, 'error');
+    }
 
     // Scenario.gg settings
     await ipcRenderer.invoke('scenario.setSettings', {

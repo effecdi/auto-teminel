@@ -3535,6 +3535,13 @@ function openAgentWorkspace() {
 ipcMain.handle('appNext.open', () => { openAgentWorkspace(); return { opened: true }; });
 
 ipcMain.handle('ai.setSettings', (event, settings) => {
+    // Validate the Anthropic key BEFORE writing anything, so a bad key means
+    // "nothing saved" instead of a confusing partial save. '' is the explicit
+    // delete path (clearAnthropicKey button) and is always allowed.
+    if (settings.anthropicApiKey !== undefined && settings.anthropicApiKey !== '') {
+        const v = validateAnthropicKey(settings.anthropicApiKey);
+        if (!v.ok) return { success: false, error: v.error };
+    }
     if (settings.geminiApiKey !== undefined) store.set('geminiApiKey', settings.geminiApiKey);
     if (settings.aiDefaultMode !== undefined) store.set('aiDefaultMode', settings.aiDefaultMode);
     if (settings.aiDefaultAiMode !== undefined) store.set('aiDefaultAiMode', settings.aiDefaultAiMode);
@@ -3542,7 +3549,12 @@ ipcMain.handle('ai.setSettings', (event, settings) => {
     if (settings.aiIncludeSource !== undefined) store.set('aiIncludeSource', settings.aiIncludeSource);
     // agentV2 Stage 2 settings (additive; existing callers omit these).
     if (settings.claudeMode === 'cli' || settings.claudeMode === 'api') store.set('claudeMode', settings.claudeMode);
-    if (settings.anthropicApiKey !== undefined) store.set('anthropicApiKey', settings.anthropicApiKey);
+    if (settings.anthropicApiKey !== undefined) {
+        // Already validated at the top of this handler ('' = explicit delete via the
+        // clearAnthropicKey button). Store the trimmed form so stray whitespace or a
+        // trailing newline never reaches the x-api-key header.
+        store.set('anthropicApiKey', String(settings.anthropicApiKey).trim());
+    }
     if (settings.claudeApiModel !== undefined) store.set('claudeApiModel', settings.claudeApiModel);
     if (settings.imageBackend === 'gemini' || settings.imageBackend === 'chatgpt-web') store.set('imageBackend', settings.imageBackend);
     if (settings.geminiImageModel !== undefined) store.set('geminiImageModel', settings.geminiImageModel);
@@ -3551,6 +3563,36 @@ ipcMain.handle('ai.setSettings', (event, settings) => {
 });
 
 // --- Usage-limit -> API fallback controls -------------------------------------
+
+/**
+ * Validate an Anthropic API key BEFORE it reaches the SDK.
+ * The key goes into the `x-api-key` HTTP header, which only accepts bytes
+ * 0x00-0xFF, so any non-ASCII character (e.g. a Korean one pasted by mistake)
+ * makes undici throw a cryptic
+ * "Cannot convert argument to a ByteString because the character at index N
+ *  has a value of 52964 which is greater than 255".
+ * Catching it here keeps a broken key out of the store, where it would make
+ * every future usage-limit fallback fail instead of continuing the work.
+ * @returns {{ok: true, key: string} | {ok: false, error: string}}
+ */
+function validateAnthropicKey(raw) {
+    const key = String(raw == null ? '' : raw).trim();
+    if (!key) return { ok: false, error: 'API 키가 비어 있습니다.' };
+
+    const bad = [...key].find(ch => ch.charCodeAt(0) > 126 || ch.charCodeAt(0) < 33);
+    if (bad) {
+        const code = bad.charCodeAt(0);
+        const shown = code === 32 ? '공백' : `'${bad}' (U+${code.toString(16).toUpperCase().padStart(4, '0')})`;
+        return {
+            ok: false,
+            error: `키에 쓸 수 없는 문자가 있습니다: ${shown}. 한글/공백/줄바꿈이 섞이면 안 됩니다 — Anthropic Console에서 키 전체를 다시 복사해 붙여넣으세요.`,
+        };
+    }
+    if (!key.startsWith('sk-ant-')) {
+        return { ok: false, error: `키 형식이 아닙니다 (sk-ant- 로 시작해야 함). 입력값 앞부분: "${key.slice(0, 12)}..."` };
+    }
+    return { ok: true, key };
+}
 
 // Snapshot for the settings UI. Never includes the raw API key.
 ipcMain.handle('ai.getFallbackState', () => {
@@ -3575,8 +3617,11 @@ ipcMain.handle('ai.clearCliCooldown', () => {
 // (max_tokens:1). Uses the passed-in key if present so the user can test
 // BEFORE saving; otherwise falls back to the stored one.
 ipcMain.handle('ai.testAnthropicKey', async (event, payload = {}) => {
-    const apiKey = (payload && payload.apiKey) || store.get('anthropicApiKey', '');
-    if (!apiKey) return { ok: false, error: 'API 키가 없습니다. 키를 입력하고 다시 테스트하세요.' };
+    const rawKey = (payload && payload.apiKey) || store.get('anthropicApiKey', '');
+    if (!rawKey) return { ok: false, error: 'API 키가 없습니다. 키를 입력하고 다시 테스트하세요.' };
+    const v = validateAnthropicKey(rawKey);
+    if (!v.ok) return { ok: false, error: v.error };
+    const apiKey = v.key;
 
     let model = (payload && payload.model) || store.get('claudeApiModel', '');
     if (!model) {
