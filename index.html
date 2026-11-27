@@ -2538,6 +2538,26 @@
                 </div>
 
                 <div class="form-group">
+                    <label>구독 사용량</label>
+                    <div id="usageMeterBox" style="padding:10px 12px; border:1px solid var(--border, #333); border-radius:6px; background:var(--bg-secondary, #1b1b1b);">
+                        <div id="usageMeterText" style="font-size:12px;">측정 중...</div>
+                        <div style="margin-top:8px; height:6px; border-radius:3px; background:var(--border, #333); overflow:hidden;">
+                            <div id="usageMeterBar" style="height:100%; width:0%; background:var(--accent, #4caf50); transition:width .3s;"></div>
+                        </div>
+                        <div id="usageMeterSub" style="font-size:11px; color:var(--text-secondary); margin-top:6px;"></div>
+                    </div>
+                    <div style="display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; align-items:center;">
+                        <button class="btn-secondary" onclick="refreshUsageMeter()">사용량 새로고침</button>
+                        <label style="font-size:11px; display:flex; align-items:center; gap:4px; margin:0;">
+                            자동 전환 임계값
+                            <input type="number" id="usageFallbackThreshold" min="50" max="100" step="1"
+                                   style="width:64px; padding:2px 4px;"> %
+                        </label>
+                    </div>
+                    <small>사용량이 임계값에 닿으면 CLI가 에러를 내기를 기다리지 않고 <b>미리</b> API 키로 전환합니다. 100%는 이미 CLI가 실패하는 시점이라 기본값은 95%입니다. 50~100 사이만 설정됩니다. 사용량은 10분마다 자동으로 다시 읽습니다(비용 없음). <b>측정에 실패하면 전환하지 않고 CLI를 계속 사용</b>합니다.</small>
+                </div>
+
+                <div class="form-group">
                     <label>Default Mode</label>
                     <select id="aiDefaultMode" class="form-select">
                         <option value="collab">Collab (협업)</option>

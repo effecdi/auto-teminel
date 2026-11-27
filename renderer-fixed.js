@@ -1525,6 +1525,9 @@ function openSettings() {
             _akStatus.style.color = 'var(--text-dim, #888)';
         }
         renderCliCooldownStatus(ai.cliLimitUntil, ai.cliLimitReason);
+        document.getElementById('usageFallbackThreshold').value = ai.usageFallbackThreshold || 95;
+        // Cached read — never spawns the CLI, so opening settings stays instant.
+        loadUsageMeter(false);
         // Scenario.gg settings
         document.getElementById('scenarioApiKey').value = sc.scenarioApiKey || '';
         document.getElementById('scenarioApiSecret').value = sc.scenarioApiSecret || '';
@@ -1615,7 +1618,8 @@ async function saveSettings() {
         aiDefaultAiMode,
         aiMaxRounds,
         aiIncludeSource,
-        apiFallbackEnabled: document.getElementById('apiFallbackEnabled').checked
+        apiFallbackEnabled: document.getElementById('apiFallbackEnabled').checked,
+        usageFallbackThreshold: document.getElementById('usageFallbackThreshold').value
     };
     // Blank Anthropic key field = "keep the stored key". Only send the property
     // when the user actually typed something, so saving other settings can never
@@ -4662,11 +4666,113 @@ ipcRenderer.on('ai.backendFallback', (event, payload = {}) => {
         return;
     }
     if (payload.quiet) return; // cooldown fast path — don't nag on every request
+    if (reason === 'usage-threshold') {
+        // Proactive switch: the meter crossed the threshold, the CLI never failed.
+        showToast(`⚠️ ${payload.detail || '구독 사용량 임계값 도달'} (토큰당 과금)`, 'error');
+        return;
+    }
     const until = Number(payload.cooldownUntil) || 0;
     const mins = until > Date.now() ? Math.ceil((until - Date.now()) / 60000) : 0;
     // showToast only styles success/error/info — 'error' is the right weight for
     // a "you are now being billed" notice anyway.
     showToast(`⚠️ 구독 한도 도달 → Anthropic API로 전환 (토큰당 과금)${mins ? ` · CLI 재시도까지 약 ${mins}분` : ''}`, 'error');
+});
+
+// ---- subscription usage meter ----------------------------------------------
+
+/**
+ * Paint the usage box from a fallback-runtime state() snapshot.
+ *
+ * A failed reading is shown as "unknown", never as a number, because the gate
+ * treats it as "keep using the CLI" and the UI must not imply otherwise.
+ */
+function renderUsageMeter(st) {
+    const textEl = document.getElementById('usageMeterText');
+    const barEl = document.getElementById('usageMeterBar');
+    const subEl = document.getElementById('usageMeterSub');
+    if (!textEl || !barEl || !subEl) return;
+
+    if (!st || st.error) {
+        textEl.textContent = `사용량 확인 실패: ${(st && st.error) || '알 수 없음'}`;
+        textEl.style.color = 'var(--text-dim, #888)';
+        barEl.style.width = '0%';
+        subEl.textContent = '측정 실패 시에는 전환하지 않고 CLI를 계속 사용합니다.';
+        return;
+    }
+
+    const u = st.usage;
+    const threshold = st.usageThreshold || 95;
+
+    if (!u || !u.ok || u.percent === null || u.percent === undefined) {
+        textEl.textContent = u && u.reason
+            ? `사용량을 읽지 못했습니다 (${u.reason})`
+            : '사용량 측정 대기 중... (앱 시작 후 약 10초)';
+        textEl.style.color = 'var(--text-dim, #888)';
+        barEl.style.width = '0%';
+        subEl.textContent = `임계값 ${threshold}% · 측정 실패 시에는 전환하지 않고 CLI를 계속 사용합니다.`;
+        return;
+    }
+
+    const pct = u.percent;
+    barEl.style.width = Math.min(100, Math.max(0, pct)) + '%';
+    barEl.style.background = pct >= threshold ? '#e53935' : pct >= threshold - 15 ? '#fb8c00' : '#4caf50';
+
+    textEl.innerHTML = `<b>${pct}% 사용</b> · ${escapeHtmlSafe(u.label || '구독 창')}`
+        + (u.resetsRaw ? ` · 초기화 ${escapeHtmlSafe(u.resetsRaw)}` : '');
+    textEl.style.color = pct >= threshold ? '#e53935' : 'var(--text, #ddd)';
+
+    const parts = [];
+    if (st.preempt && st.preempt.preempt) {
+        parts.push(`🔴 임계값 ${threshold}% 도달 — 다음 요청부터 API 키로 전환됩니다 (토큰당 과금)`);
+    } else if (st.preempt && st.preempt.why === 'fallback-disabled') {
+        parts.push(`임계값 ${threshold}% · 자동 전환 비활성 (키 미저장 또는 스위치 OFF)`);
+    } else {
+        parts.push(`임계값 ${threshold}% · 구독(CLI) 사용 중`);
+    }
+    // Model-specific windows are shown but never gate on their own — the app
+    // runs opus, so Fable being full says nothing about opus.
+    for (const w of (u.windows || [])) {
+        if (w.kind === 'model') parts.push(`${w.label}: ${w.percent}%`);
+    }
+    if (u.checkedAt) {
+        const ago = Math.round((Date.now() - u.checkedAt) / 60000);
+        parts.push(ago <= 0 ? '방금 측정' : `${ago}분 전 측정`);
+    }
+    if (u.lastProbeFailed) parts.push(`최근 재측정 실패: ${u.lastProbeFailed}`);
+    subEl.textContent = parts.join(' · ');
+}
+
+/** Minimal escape — label/reset strings come from CLI output, not from us. */
+function escapeHtmlSafe(s) {
+    return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+/** @param {boolean} refresh true = re-run the CLI probe (a few seconds) */
+async function loadUsageMeter(refresh) {
+    try {
+        const st = await ipcRenderer.invoke('ai.getUsage', { refresh: !!refresh });
+        renderUsageMeter(st);
+        return st;
+    } catch (e) {
+        renderUsageMeter({ error: e && e.message ? e.message : String(e) });
+        return null;
+    }
+}
+
+async function refreshUsageMeter() {
+    const textEl = document.getElementById('usageMeterText');
+    if (textEl) textEl.textContent = '측정 중... (몇 초 걸립니다)';
+    const st = await loadUsageMeter(true);
+    if (st && st.usage && st.usage.ok) showToast(`구독 사용량 ${st.usage.percent}%`, 'info');
+    else showToast('사용량을 읽지 못했습니다. CLI는 그대로 사용됩니다', 'error');
+}
+
+// Pushed by the main-process poller every 10 min, so an open settings screen
+// stays current without polling from here.
+ipcRenderer.on('ai.usageUpdated', (event, st) => {
+    if (document.getElementById('usageMeterText')) renderUsageMeter(st);
 });
 
 ipcRenderer.on('ai.statusChange', (event, { projectId, status }) => {
