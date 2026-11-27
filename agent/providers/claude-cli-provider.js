@@ -7,6 +7,9 @@
 // streamClaude are unaffected — fullContext defaults off there.
 
 const { streamClaude } = require('../../ai-clients');
+// Same signature as streamClaude; continues on the Anthropic API only when the
+// subscription usage limit is exhausted. streamClaude stays imported above.
+const { streamClaudeWithFallback } = require('../claude-fallback');
 const { Provider, toHistory, normalizeCallbacks } = require('./provider-interface');
 
 class ClaudeCliProvider extends Provider {
@@ -19,7 +22,7 @@ class ClaudeCliProvider extends Provider {
     stream(conversation, callbacks, options = {}) {
         const history = toHistory(conversation);
         const cb = normalizeCallbacks(callbacks);
-        return streamClaude(history, cb, { ...options, fullContext: true });
+        return streamClaudeWithFallback(history, cb, { ...options, fullContext: true });
     }
 }
 

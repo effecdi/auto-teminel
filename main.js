@@ -17,6 +17,9 @@ const { WebSocketServer } = require('ws');
 const { DebateEngine, MODES } = require('./debate-engine');
 const { buildProjectContext, getOperationsList } = require('./project-context');
 const { streamClaude } = require('./ai-clients');
+// Same signature as streamClaude; continues on the Anthropic API only when the
+// subscription usage limit is exhausted. streamClaude stays imported above.
+const { streamClaudeWithFallback } = require('./agent/claude-fallback');
 const { classifyTask, buildExecutionPrompt, ROUTE_MODES } = require('./task-router');
 const { autoUpdater } = require('electron-updater');
 const { initAgentV2Defaults } = require('./agent/settings-defaults');
@@ -3445,7 +3448,7 @@ DIFFICULTY: beginner|intermediate|advanced
     const proj = projects.find(p => p.id === projectId);
     if (proj && proj.path) projectPath = proj.path;
 
-    const stream = streamClaude(messages, {
+    const stream = streamClaudeWithFallback(messages, {
         onToken: (token) => {
             if (mainWindow && !mainWindow.isDestroyed()) {
                 mainWindow.webContents.send('edu.token', { projectId, token });

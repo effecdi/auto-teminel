@@ -1,5 +1,8 @@
 // Debate Engine — Round management, modes, history orchestrator
 const { streamClaude, streamGemini } = require('./ai-clients');
+// Same signature as streamClaude; continues on the Anthropic API only when the
+// subscription usage limit is exhausted. streamClaude stays imported above.
+const { streamClaudeWithFallback } = require('./agent/claude-fallback');
 const crypto = require('crypto');
 
 // ===================================================================
@@ -369,7 +372,7 @@ class DebateEngine {
                 }
             }, CLAUDE_TIMEOUT);
 
-            const handle = streamClaude(
+            const handle = streamClaudeWithFallback(
                 this.history.getAll(),
                 {
                     onToken: (token) => callbacks.onClaudeToken(token),
