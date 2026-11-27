@@ -2514,6 +2514,29 @@
                     <input type="password" id="geminiApiKey" placeholder="AIza...">
                     <small>AI Chat + Computer Control에 사용됩니다. Get from <a href="https://aistudio.google.com/apikey" style="color:var(--accent);" target="_blank">Google AI Studio</a>. Claude uses CLI OAuth (no key needed).</small>
                 </div>
+
+                <div class="form-group">
+                    <label>Anthropic API Key (한도 초과 대비)</label>
+                    <input type="password" id="anthropicApiKey" placeholder="미저장 — sk-ant-...">
+                    <div style="display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; align-items:center;">
+                        <button class="btn-secondary" onclick="testAnthropicKey()">키 테스트</button>
+                        <button class="btn-secondary" onclick="clearAnthropicKey()">저장된 키 삭제</button>
+                        <span id="anthropicKeyStatus" style="font-size:11px; color:var(--text-secondary);"></span>
+                    </div>
+                    <small>평소에는 Claude 구독(CLI OAuth)을 쓰므로 이 키는 사용되지 않습니다. 구독 사용량 한도에 걸렸을 때만 사용됩니다. 빈 칸으로 저장하면 기존 키가 유지됩니다(삭제는 전용 버튼). Get from <a href="https://console.anthropic.com/settings/keys" style="color:var(--accent);" target="_blank">Anthropic Console</a>.</small>
+                </div>
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" id="apiFallbackEnabled">
+                        구독 사용량 한도 초과 시 API 키로 자동 전환
+                    </label>
+                    <small>⚠️ 전환되면 <b>토큰당 과금</b>됩니다. 키가 저장되어 있지 않으면 이 옵션은 아무 동작도 하지 않고 기존처럼 한도 에러가 표시됩니다.</small>
+                    <div style="display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; align-items:center;">
+                        <button class="btn-secondary" onclick="clearCliCooldown()">쿨다운 해제 (CLI 재시도)</button>
+                        <span id="cliCooldownStatus" style="font-size:11px; color:var(--text-secondary);"></span>
+                    </div>
+                </div>
+
                 <div class="form-group">
                     <label>Default Mode</label>
                     <select id="aiDefaultMode" class="form-select">

@@ -1506,6 +1506,15 @@ function openSettings() {
         document.getElementById('aiDefaultAiMode').value = ai.aiDefaultAiMode || 'dual';
         document.getElementById('aiMaxRounds').value = ai.aiMaxRounds || 1;
         document.getElementById('aiIncludeSource').checked = ai.aiIncludeSource || false;
+        // Usage-limit -> API fallback. The key field is WRITE-ONLY: never filled
+        // from the backend (ai.getSettings only returns a boolean), so the stored
+        // key can't be read back out of the renderer.
+        document.getElementById('apiFallbackEnabled').checked = ai.apiFallbackEnabled !== false;
+        const _akEl = document.getElementById('anthropicApiKey');
+        _akEl.value = '';
+        _akEl.placeholder = ai.hasAnthropicApiKey ? '저장됨 — 변경할 때만 새로 입력' : '미저장 — sk-ant-...';
+        document.getElementById('anthropicKeyStatus').textContent = '';
+        renderCliCooldownStatus(ai.cliLimitUntil, ai.cliLimitReason);
         // Scenario.gg settings
         document.getElementById('scenarioApiKey').value = sc.scenarioApiKey || '';
         document.getElementById('scenarioApiSecret').value = sc.scenarioApiSecret || '';
@@ -1590,13 +1599,20 @@ async function saveSettings() {
     const aiDefaultAiMode = document.getElementById('aiDefaultAiMode').value;
     const aiMaxRounds = parseInt(document.getElementById('aiMaxRounds').value, 10) || 1;
     const aiIncludeSource = document.getElementById('aiIncludeSource').checked;
-    await ipcRenderer.invoke('ai.setSettings', {
+    const aiPayload = {
         geminiApiKey,
         aiDefaultMode,
         aiDefaultAiMode,
         aiMaxRounds,
-        aiIncludeSource
-    });
+        aiIncludeSource,
+        apiFallbackEnabled: document.getElementById('apiFallbackEnabled').checked
+    };
+    // Blank Anthropic key field = "keep the stored key". Only send the property
+    // when the user actually typed something, so saving other settings can never
+    // wipe the key. Deletion goes through clearAnthropicKey() only.
+    const anthropicApiKeyInput = document.getElementById('anthropicApiKey').value.trim();
+    if (anthropicApiKeyInput) aiPayload.anthropicApiKey = anthropicApiKeyInput;
+    await ipcRenderer.invoke('ai.setSettings', aiPayload);
 
     // Scenario.gg settings
     await ipcRenderer.invoke('scenario.setSettings', {
@@ -4542,6 +4558,93 @@ ipcRenderer.on('ai.error', (event, { projectId, message, source }) => {
         aiChatMessages.get(projectId).push({ role: 'error', content: `[${source || 'AI'}] ${message}`, timestamp: Date.now() });
         markAiChatDirty(projectId);
     }
+});
+
+// ===================================================================
+//  Usage-limit -> Anthropic API fallback (settings + notifications)
+// ===================================================================
+
+/** Render the CLI cooldown line in the settings modal. */
+function renderCliCooldownStatus(until, reason) {
+    const el = document.getElementById('cliCooldownStatus');
+    if (!el) return;
+    const ms = (Number(until) || 0) - Date.now();
+    if (ms <= 0) {
+        el.textContent = '쿨다운 없음 (구독 CLI 사용 중)';
+        el.style.color = 'var(--text-secondary)';
+        return;
+    }
+    const mins = Math.ceil(ms / 60000);
+    const label = mins >= 60 ? `${Math.floor(mins / 60)}시간 ${mins % 60}분` : `${mins}분`;
+    el.textContent = `⚠️ CLI 쿨다운 ${label} 남음${reason ? ` (${reason})` : ''} — 그동안 API로 처리됩니다`;
+    el.style.color = 'var(--warning, #e0a030)';
+}
+
+/** Validate the typed (or stored) key + model with a max_tokens:1 call. */
+async function testAnthropicKey() {
+    const statusEl = document.getElementById('anthropicKeyStatus');
+    const typed = document.getElementById('anthropicApiKey').value.trim();
+    if (statusEl) {
+        statusEl.textContent = '테스트 중...';
+        statusEl.style.color = 'var(--text-secondary)';
+    }
+    try {
+        const r = await ipcRenderer.invoke('ai.testAnthropicKey', typed ? { apiKey: typed } : {});
+        if (!statusEl) return;
+        if (r && r.ok) {
+            statusEl.textContent = `✅ 유효 (model: ${r.model})`;
+            statusEl.style.color = 'var(--success, #3ac07a)';
+        } else {
+            statusEl.textContent = `❌ ${(r && r.error) || '실패'}${r && r.model ? ` (model: ${r.model})` : ''}`;
+            statusEl.style.color = 'var(--error, #e05a5a)';
+        }
+    } catch (e) {
+        if (statusEl) {
+            statusEl.textContent = `❌ ${e && e.message ? e.message : String(e)}`;
+            statusEl.style.color = 'var(--error, #e05a5a)';
+        }
+    }
+}
+
+/** Explicit deletion — the only way to remove a stored key. */
+async function clearAnthropicKey() {
+    if (!confirm('저장된 Anthropic API 키를 삭제할까요? 한도 초과 시 자동 전환이 동작하지 않게 됩니다.')) return;
+    await ipcRenderer.invoke('ai.setSettings', { anthropicApiKey: '' });
+    const el = document.getElementById('anthropicApiKey');
+    if (el) { el.value = ''; el.placeholder = '미저장 — sk-ant-...'; }
+    const statusEl = document.getElementById('anthropicKeyStatus');
+    if (statusEl) { statusEl.textContent = '삭제됨'; statusEl.style.color = 'var(--text-secondary)'; }
+    showToast('Anthropic API 키를 삭제했습니다', 'info');
+}
+
+/** End the cooldown so the next request retries the subscription CLI. */
+async function clearCliCooldown() {
+    const r = await ipcRenderer.invoke('ai.clearCliCooldown');
+    if (r && r.success) {
+        renderCliCooldownStatus(0, '');
+        showToast('CLI 쿨다운을 해제했습니다. 다음 요청에서 구독으로 재시도합니다', 'success');
+    } else {
+        showToast(`쿨다운 해제 실패: ${(r && r.error) || '알 수 없음'}`, 'error');
+    }
+}
+
+// Backend switch notification (main.js broadcasts to every window).
+ipcRenderer.on('ai.backendFallback', (event, payload = {}) => {
+    const reason = payload.reason || 'usage-limit';
+    if (reason === 'usage-limit-disabled') {
+        showToast('구독 사용량 한도 도달. 설정에서 Anthropic API 키를 등록하면 자동으로 이어서 작업합니다', 'error');
+        return;
+    }
+    if (reason === 'usage-limit-fallback-off') {
+        showToast('구독 사용량 한도 도달. 설정에서 "한도 초과 시 API 자동 전환"을 켜면 이어서 작업합니다', 'error');
+        return;
+    }
+    if (payload.quiet) return; // cooldown fast path — don't nag on every request
+    const until = Number(payload.cooldownUntil) || 0;
+    const mins = until > Date.now() ? Math.ceil((until - Date.now()) / 60000) : 0;
+    // showToast only styles success/error/info — 'error' is the right weight for
+    // a "you are now being billed" notice anyway.
+    showToast(`⚠️ 구독 한도 도달 → Anthropic API로 전환 (토큰당 과금)${mins ? ` · CLI 재시도까지 약 ${mins}분` : ''}`, 'error');
 });
 
 ipcRenderer.on('ai.statusChange', (event, { projectId, status }) => {
