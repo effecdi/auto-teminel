@@ -1,5 +1,64 @@
 # Changelog
 
+## (미배포, 2026-11-27) 구독 한도 소진 시 Anthropic API 자동 폴백
+
+Claude 구독 사용량이 소진되면 작업이 그냥 멈추던 문제. 이제 한도로 **확정된**
+경우에만 동일 요청을 Anthropic API 키 경로로 이어서 실행한다.
+
+### 신규 파일
+- `agent/usage-limit.js` — 한도 분류기. 부정 패턴(`cli-version`/`bad-request`/
+  `cli-missing`/`auth`/`network`/`permission`)을 먼저 검사하고 **무조건 우선**시킨다.
+  `parseResetAt()`로 `|<epoch>` / ISO-8601 / `resets at 3pm` / `in 2 hours` 파싱.
+  `textIsTrustworthy` 게이트로 정상 답변(exitCode 0) 본문은 분류 대상에서 제외.
+  외부 의존성 0 → require 사이클 불가능.
+- `agent/fallback-runtime.js` — store 주입 + CLI 쿨다운 소유.
+  `claudeCliLimitUntil`/`Reason`/`Raw`를 electron-store에 영속화(앱 재시작 후
+  재탐색 방지). 기본 30분, `resetAt` 있으면 그 시각, 최대 6시간 clamp.
+  미초기화 상태에선 모든 접근자가 "폴백 비활성"으로 degrade → 사고 과금 불가.
+- `agent/claude-fallback.js` — `streamClaude` 드롭인 래퍼. 시그니처/반환
+  (`{abort()}`) 동일. `claude-api-provider`는 폴백 분기 내 lazy require.
+- `test/fallback/` — 분류기 16 / 런타임 16 / E2E 10 케이스. E2E는 PATH 앞단에
+  가짜 `claude`를 끼우고 API는 스텁으로 가로채서 **실제 과금 0**으로 검증.
+
+### 수정 파일
+- `ai-clients.js` — `streamClaude`의 `onComplete`/`onError`에 `diag` 2번째 인자
+  추가(`exitCode`/`stderr`/`sawErrorResult`/`resultSubtype`). 기존 `result`
+  분기는 `event.result`가 truthy해야 해서 `is_error`만 있는 이벤트를 놓치므로
+  별도 수집 블록 추가. 기존 분기/타임아웃 경로는 미변경.
+- `agent/cli-agent-bridge.js` — `emit('done'/'error')`에 `diag` 필드 추가.
+- `agent/claude-fallback.js` 호출부 3곳: `main.js:3451`(교육모드),
+  `debate-engine.js:375`(AI 채팅), `claude-cli-provider.js:25`(프로바이더).
+  기존 `streamClaude` require는 전부 남겨둠.
+- `agent/agent-ipc.js` — 에이전트v2 CLI 경로를 `cliEmit` 프록시로 감싸고,
+  한도 확정 시 CLI 종료 이벤트를 삼키고 `Orchestrator`로 인계(툴 루프/승인/MCP
+  보유. `ClaudeApiProvider`는 tools를 안 보내므로 부적합). 기존 API 분기 본문은
+  `runOrchestrator()` 클로저로 원문 그대로 추출해 공용화.
+- `agent/settings-defaults.js` — `apiFallbackEnabled: true` 추가(기본 ON).
+- `main.js` — `initFallbackRuntime({store, broadcast})` 주입,
+  `ai.getSettings`에 `apiFallbackEnabled`/`cliLimitUntil`/`cliLimitReason`,
+  `ai.setSettings`에 `apiFallbackEnabled`, 신규 핸들러 `ai.getFallbackState` /
+  `ai.clearCliCooldown` / `ai.testAnthropicKey`(max_tokens:1 유효성 검증).
+- `index.html` / `renderer-fixed.js` — 설정에 Anthropic API Key(write-only
+  password) + [키 테스트] / [저장된 키 삭제], "한도 초과 시 API 자동 전환"
+  체크박스 + 과금 경고 + [쿨다운 해제], `ai.backendFallback` 토스트 리스너.
+
+### 과금 안전장치
+- 실질 게이트는 `anthropicApiKey` 존재 여부. 키가 없으면 API 호출 0 + 기존처럼
+  에러 표시(안내 문구만 덧붙음)
+- `claudeMode === 'api'`면 폴백 대상 없음
+- `does not support this model` / `version X or newer is required` 400은
+  **절대 폴백 트리거 안 됨** (회귀 테스트 고정 항목)
+- 분류 실패(`reason:'unknown'`) 시 원본 stderr를 `RAW >>>` 블록으로 콘솔 로깅
+  → 실제 한도 문구를 나중에 패턴에 추가 가능
+
+### 알려진 미검증
+- Claude Code CLI가 한도 소진 시 출력하는 **정확한 문구는 미검증**. 패턴은
+  후보군이고 미매칭 시 RAW 로깅으로 보완
+- `claude-opus-5-5`가 실제 유효한 **API** 모델 ID인지 미검증 →
+  설정의 [키 테스트] 버튼으로 확인
+- 범위 외: 대화형 PTY 터미널(`main.js:1394`)은 셸만 띄우고 사용자가 직접
+  `claude`를 입력하는 구조라 투명 폴백 불가
+
 ## v4.7.43 (2026-04-09)
 ### 크래시 보호 3종 추가
 - `render-process-gone` 핸들러: 렌더러 크래시 시 다이얼로그 + 자동 reload (main.js:838)

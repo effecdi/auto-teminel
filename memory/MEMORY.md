@@ -5,22 +5,47 @@
 
 ## 실시간 작업 기록
 
-### 🔴 현재 진행 중 (2026-11-27) — 구독 한도 소진 시 Anthropic API 키 자동 폴백
+### ✅ 완료 (2026-11-27) — 구독 한도 소진 시 Anthropic API 키 자동 폴백
 
 승인된 계획: `~/.claude/plans/golden-coalescing-nebula.md`
 
 **사용자 결정**: ①`apiFallbackEnabled` 기본 **ON** ②키는 설정 UI로 사용자가 직접 입력 + 유효성 테스트 버튼 (에이전트가 store에 키 안 씀) ③4개 경로 전부 적용
 
-**진행 상황** (0/9)
-- [ ] 1. `agent/usage-limit.js` 분류기 신규
-- [ ] 2. `agent/fallback-runtime.js` 신규 + `settings-defaults.js` 키 + `main.js` 주입
-- [ ] 3. `diag` 배선 (`ai-clients.js`, `cli-agent-bridge.js`)
-- [ ] 4. `agent/claude-fallback.js` 래퍼 신규
-- [ ] 5. 호출부 3곳 교체
-- [ ] 6. `main.js` IPC 3개 + 설정 배선
-- [ ] 7. 설정 UI (`index.html`, `renderer-fixed.js`)
-- [ ] 8. `agent-ipc.js` 에이전트v2 → Orchestrator 폴백
-- [ ] 9. 가짜 `claude` 바이너리로 E2E 검증
+**진행 상황** (9/9 — 코드 완료, 실기동 스모크 테스트는 사용자 확인 필요)
+- [x] 1. `agent/usage-limit.js` 분류기 신규 — `d7149fd`
+- [x] 2. `agent/fallback-runtime.js` 신규 + `settings-defaults.js` 키 + `main.js` 주입 — `e7075ba`
+- [x] 3. `diag` 배선 (`ai-clients.js`, `cli-agent-bridge.js`) — `4c9ae96`
+- [x] 4. `agent/claude-fallback.js` 래퍼 신규 — `4e4b611`
+- [x] 5. 호출부 3곳 교체 — `366be5e`
+- [x] 6. `main.js` IPC 3개 + 설정 배선 — `8163fd5`
+- [x] 7. 설정 UI (`index.html`, `renderer-fixed.js`) — `9cef9e2`
+- [x] 8. `agent-ipc.js` 에이전트v2 → Orchestrator 폴백 — `49ea4b4`
+- [x] 9. 가짜 `claude` 바이너리로 E2E 검증 — `test/fallback/` 3개 스위트 전부 통과
+
+**동작 요약**
+- 평소: 기존과 100% 동일 (구독 CLI). 폴백 코드는 CLI가 실패했을 때만 개입
+- 한도 감지 → 쿨다운(`claudeCliLimitUntil`, 기본 30분 / resetAt 파싱 시 그 시각 / 최대 6시간)을 electron-store에 영속화 → 그 창 동안은 CLI를 건너뛰고 바로 API
+- CLI 정상 응답 1회 → 쿨다운 자동 해제(`clearCooldown('cli-ok')`)
+- 적용 경로 4개: AI 채팅(`debate-engine.js:375`), 교육모드(`main.js:3451`), 프로바이더(`claude-cli-provider.js:25`), 에이전트v2(`agent-ipc.js` → `Orchestrator`)
+
+**과금 안전장치 (테스트로 검증됨)**
+- 키 미저장 → API 호출 0, 에러 메시지 + 토스트로 키 등록 안내
+- 스위치 OFF → API 호출 0
+- `claudeMode === 'api'` → 폴백 대상 없음 (`isFallbackEnabled()` false)
+- 부정 패턴 우선: `does not support this model` 400 → **API 호출 0** (회귀 테스트 고정)
+- `textIsTrustworthy` 게이트: 종료코드 0인 정상 답변이 "rate limit"을 언급해도 폴백 안 함
+
+**테스트 실행법**
+```sh
+node test/fallback/usage-limit.test.js       # 분류기 16케이스
+node test/fallback/fallback-runtime.test.js  # 쿨다운/게이트 16케이스
+node test/fallback/fallback-e2e.test.js      # 가짜 claude + API 스텁 10케이스 (실제 과금 0)
+```
+
+**남은 사용자 작업**
+1. 설정 > Anthropic API Key 입력 후 **[키 테스트]** 클릭 → `claude-opus-5-5`가 실제 유효한 API 모델 ID인지 확인 (미검증. 무효면 한도 에러가 404로 바뀜)
+2. 노출된 API 키 **로테이트** (채팅 평문 붙여넣음)
+3. `sudo npm i -g --prefix /usr/local @anthropic-ai/claude-code@latest` (`/usr/local/bin/claude`가 아직 2.1.50)
 
 **주의사항**
 - 사용자가 채팅에 평문으로 API 키를 붙였음 → 트랜스크립트에 남아있으므로 **로테이트 권고함**. 그 키를 코드/store에 절대 쓰지 않는다 (사용자 결정 ②)
