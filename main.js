@@ -3495,6 +3495,10 @@ ipcMain.handle('ai.getSettings', () => {
         claudeMode: store.get('claudeMode', 'cli'),
         // Don't leak the raw API key to the renderer — only report whether one is set.
         hasAnthropicApiKey: !!store.get('anthropicApiKey', ''),
+        // Masked preview so the settings screen can prove a key is stored. The
+        // input itself stays write-only (blank on open), which otherwise reads as
+        // "my key disappeared" next to the Gemini field that does refill.
+        anthropicKeyMasked: maskApiKey(store.get('anthropicApiKey', '')),
         claudeApiModel: store.get('claudeApiModel', ''),
         // agentV2 Stage 6: image generation backend + optional Gemini image model override.
         imageBackend: store.get('imageBackend', 'gemini'),
@@ -3563,6 +3567,19 @@ ipcMain.handle('ai.setSettings', (event, settings) => {
 });
 
 // --- Usage-limit -> API fallback controls -------------------------------------
+
+/**
+ * Mask a stored API key for display. Shows the `sk-ant-...` prefix and the last
+ * 4 characters only — enough for the user to confirm *which* key is stored
+ * without the renderer ever receiving a usable credential.
+ * @returns {string} '' when nothing is stored.
+ */
+function maskApiKey(raw) {
+    const key = String(raw == null ? '' : raw).trim();
+    if (!key) return '';
+    if (key.length <= 16) return key.slice(0, 4) + '…';
+    return `${key.slice(0, 12)}…${key.slice(-4)} (${key.length}자)`;
+}
 
 /**
  * Validate an Anthropic API key BEFORE it reaches the SDK.

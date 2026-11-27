@@ -1513,7 +1513,17 @@ function openSettings() {
         const _akEl = document.getElementById('anthropicApiKey');
         _akEl.value = '';
         _akEl.placeholder = ai.hasAnthropicApiKey ? '저장됨 — 변경할 때만 새로 입력' : '미저장 — sk-ant-...';
-        document.getElementById('anthropicKeyStatus').textContent = '';
+        // State the stored key out loud. An empty write-only box sitting right
+        // under the Gemini field (which does refill) otherwise looks like the
+        // key was lost. The masked form is not a usable credential.
+        const _akStatus = document.getElementById('anthropicKeyStatus');
+        if (ai.hasAnthropicApiKey) {
+            _akStatus.textContent = `✅ 저장됨: ${ai.anthropicKeyMasked || '****'} — 입력란을 비워두면 그대로 유지됩니다`;
+            _akStatus.style.color = 'var(--success, #4caf50)';
+        } else {
+            _akStatus.textContent = '키 미저장 — 한도 초과 시 폴백이 작동하지 않습니다';
+            _akStatus.style.color = 'var(--text-dim, #888)';
+        }
         renderCliCooldownStatus(ai.cliLimitUntil, ai.cliLimitReason);
         // Scenario.gg settings
         document.getElementById('scenarioApiKey').value = sc.scenarioApiKey || '';
@@ -1637,7 +1647,9 @@ async function saveSettings() {
     if (debateModeEl) debateModeEl.value = aiDefaultMode;
     if (aiModeEl) aiModeEl.value = aiDefaultAiMode;
 
-    closeModal('settingsModal');
+    // Keep the modal open when the key was rejected, otherwise the ❌ reason is
+    // closed away before it can be read.
+    if (!(aiSaveResult && aiSaveResult.success === false)) closeModal('settingsModal');
 
     for (const [, entry] of termPool) {
         entry.term.options.fontSize = fontSize;
