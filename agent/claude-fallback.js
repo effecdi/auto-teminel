@@ -130,13 +130,15 @@ function streamClaudeWithFallback(history, callbacks, options = {}) {
     }
 
     /**
-     * Decide what to do with a CLI failure. Returns true if the fallback took
-     * over, false if the caller should surface the original outcome.
+     * Decide what to do with a CLI failure.
+     * @returns {'taken'|'disabled'|null} 'taken' = the API took over (caller must
+     *   stop), 'disabled' = confirmed limit but nothing to fall back to,
+     *   null = not a limit, surface the original outcome.
      */
     const tryFallback = (diag) => {
         const cls = classifyCliFailure(diag || {});
         logUnknown(cls);
-        if (!cls.isUsageLimit) return false;
+        if (!cls.isUsageLimit) return null;
 
         if (!rt.isFallbackEnabled()) {
             // Limit confirmed, but no key / switch off / already on API.
@@ -153,12 +155,17 @@ function streamClaudeWithFallback(history, callbacks, options = {}) {
                     : '구독 한도 도달. 설정에서 Anthropic API 키를 넣으면 자동으로 이어서 작업합니다.',
             });
             console.log(`[fallback] usage limit detected but fallback disabled (key=${st.hasAnthropicApiKey}, enabled=${st.apiFallbackEnabled}, mode=${st.claudeMode})`);
-            return false;
+            return 'disabled';
         }
 
         goApi(cls);
-        return true;
+        return 'taken';
     };
+
+    /** Hint appended to the error so the fix is visible in the chat, not just a toast. */
+    const DISABLED_HINT = (hasKey) => hasKey
+        ? '\n\n구독 사용량 한도에 도달했습니다. 설정 > "구독 사용량 한도 초과 시 API 키로 자동 전환"을 켜면 이어서 작업합니다.'
+        : '\n\n구독 사용량 한도에 도달했습니다. 설정 > Anthropic API Key를 등록하면 한도 초과 시 자동으로 이어서 작업합니다.';
 
     active = streamClaude(history, {
         onToken,
@@ -170,14 +177,29 @@ function streamClaudeWithFallback(history, callbacks, options = {}) {
             // The nastiest case: the limit notice arrives as a `result` event and
             // lands in fullText, so onComplete fires and the user silently gets
             // the wrong answer. Classify before trusting it.
-            if (suspicious && tryFallback({ ...d, text })) return;
-            if (!suspicious) rt.clearCooldown('cli-ok');
+            if (suspicious) {
+                const r = tryFallback({ ...d, text });
+                if (r === 'taken') return;
+                // A limit notice is not an answer — surface it as an error so it
+                // can't be mistaken for Claude's reply.
+                if (r === 'disabled') {
+                    return done(() => cb.onError(new Error(text + DISABLED_HINT(rt.state().hasAnthropicApiKey))));
+                }
+            } else {
+                rt.clearCooldown('cli-ok');
+            }
             done(() => cb.onComplete(text));
         },
         onError: (err, diag) => {
             if (settled || aborted) return;
             const d = diag || {};
-            if (tryFallback({ ...d, message: err && err.message ? err.message : String(err) })) return;
+            const r = tryFallback({ ...d, message: err && err.message ? err.message : String(err) });
+            if (r === 'taken') return;
+            if (r === 'disabled') {
+                return done(() => cb.onError(new Error(
+                    (err && err.message ? err.message : String(err)) + DISABLED_HINT(rt.state().hasAnthropicApiKey)
+                )));
+            }
             done(() => cb.onError(err));
         },
     }, options);
