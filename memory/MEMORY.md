@@ -3,6 +3,31 @@
 > **새 세션 시작 시 이 파일을 먼저 읽어라!!**
 > 이전 작업 맥락 파악 후 작업 시작.
 
+## 실시간 작업 기록
+
+### 🔴 현재 진행 중 (2026-11-27) — 구독 한도 소진 시 Anthropic API 키 자동 폴백
+
+승인된 계획: `~/.claude/plans/golden-coalescing-nebula.md`
+
+**사용자 결정**: ①`apiFallbackEnabled` 기본 **ON** ②키는 설정 UI로 사용자가 직접 입력 + 유효성 테스트 버튼 (에이전트가 store에 키 안 씀) ③4개 경로 전부 적용
+
+**진행 상황** (0/9)
+- [ ] 1. `agent/usage-limit.js` 분류기 신규
+- [ ] 2. `agent/fallback-runtime.js` 신규 + `settings-defaults.js` 키 + `main.js` 주입
+- [ ] 3. `diag` 배선 (`ai-clients.js`, `cli-agent-bridge.js`)
+- [ ] 4. `agent/claude-fallback.js` 래퍼 신규
+- [ ] 5. 호출부 3곳 교체
+- [ ] 6. `main.js` IPC 3개 + 설정 배선
+- [ ] 7. 설정 UI (`index.html`, `renderer-fixed.js`)
+- [ ] 8. `agent-ipc.js` 에이전트v2 → Orchestrator 폴백
+- [ ] 9. 가짜 `claude` 바이너리로 E2E 검증
+
+**주의사항**
+- 사용자가 채팅에 평문으로 API 키를 붙였음 → 트랜스크립트에 남아있으므로 **로테이트 권고함**. 그 키를 코드/store에 절대 쓰지 않는다 (사용자 결정 ②)
+- 오탐 금지가 최우선: `does not support this model` / `version X or newer is required`(실제로 겪은 400)는 **절대 유료 폴백 트리거가 되면 안 됨**
+- CLI 한도 소진 시 **정확한 출력 문구는 미검증**. 패턴 후보군 + 미매칭 시 RAW 로깅으로 보완
+- 범위 외: 대화형 PTY 터미널(`main.js:1394`)은 투명 폴백 불가 (셸만 띄우고 사용자가 직접 `claude` 입력)
+
 ## 프로젝트 개요
 - **이름**: claude-cli-terminal (auto-teminel)
 - **타입**: Electron 앱 (멀티 프로젝트 Claude CLI 터미널)
