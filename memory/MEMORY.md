@@ -39,19 +39,59 @@
 ```sh
 node test/fallback/usage-limit.test.js       # 분류기 16케이스
 node test/fallback/fallback-runtime.test.js  # 쿨다운/게이트 16케이스
-node test/fallback/fallback-e2e.test.js      # 가짜 claude + API 스텁 10케이스 (실제 과금 0)
+node test/fallback/fallback-e2e.test.js      # 가짜 claude + API 스텁 15케이스 (실제 과금 0)
+node test/fallback/usage-meter.test.js       # /usage 파서 25케이스
+node test/fallback/usage-threshold.test.js   # 선점 게이트 30케이스
+node test/fallback/usage-meter-ui.test.js    # 사용량 UI 렌더 9케이스
 ```
 
+### ✅ 완료 (2026-11-27) — 구독 사용량 표시 + 임계값 도달 시 선제 전환
+
+요청: "한도풀 사용량 어떤지 확인하는것도 있어야하고, 다 채워지면 api로 자동전환되서 사용하게 해야지"
+
+**핵심 발견**: 구독 사용량을 프로그램으로 읽는 유일한 방법은
+`claude -p "/usage" --output-format json` 이다. 비용 0 (클라이언트측 처리 —
+`total_cost_usd 0`, `num_turns 0`, 토큰 0, `duration_api_ms 0`,
+`local_command "usage"`). 그래서 폴링이 공짜다.
+
+없는 것들(전부 직접 확인): CLI `usage` 서브커맨드 / `~/.claude/` 쿼터 파일 /
+`~/.claude.json` 캐시 블롭 / 네이티브 바이너리의 `anthropic-ratelimit-*` 심볼 /
+`stream-json` `result` 이벤트의 한도 필드(소비량만 있고 한도는 없음).
+
+- 신규 `agent/usage-meter.js` — `/usage` 파싱 + TTL 캐시
+- `agent/fallback-runtime.js` — `usageFallbackThreshold`(기본 95, 50~100 클램프),
+  `noteUsageReading`/`evaluatePreempt`/`shouldPreemptCli`/`claimPreemptNotice`
+- `main.js` — 10분 폴러, `ai.getUsage` IPC, `ai.usageUpdated` 브로드캐스트
+- 설정 UI — 사용량 박스(퍼센트/바/초기화 시각/모델별 창) + 새로고침 + 임계값 입력
+- 선점 연결: `claude-fallback.js` fast path, `agent-ipc.js` 디스패처
+
+커밋: `8c7dbdf` `b42ac2f` `ab3e732` `0dec799` `e31c235` `545e843`
+(선행 `2f98728`)
+
+**설계 판단 (다시 건드릴 때 반드시 유지)**
+- 선점은 **쿨다운을 쓰지 않는다.** 계측기가 진실의 원천이고 10분마다 다시 읽으니
+  한도 창이 초기화되면 CLI 가 스스로 돌아온다. 쿨다운 걸면 초기화 후에도 유료 경로에 묶임
+- 측정값은 **메모리에만.** 재시작 후 묵은 데이터로 선점하면 안 됨
+- **30분 넘은 측정값은 stale → 선점 안 함.** 폴러가 죽으면 선점이 자동 정지 =
+  폴러 고장이 과금으로 이어지지 않는다
+- **"all models" 윈도우만 게이트.** 모델별 창(Fable 등) 100% 는 표시만. 앱은 opus 를 씀
+- **불확실한 입력은 전부 "CLI 계속 써라"** (측정값 없음/파싱 실패/구독 아님/stale/
+  퍼센트 null/키 미저장/스위치 OFF/store 미주입)
+- 기본 95% 이고 100% 아님 — 100% 는 이미 CLI 가 에러 내는 시점
+
 **남은 사용자 작업**
-1. 설정 > Anthropic API Key 입력 후 **[키 테스트]** 클릭 → `claude-opus-5-5`가 실제 유효한 API 모델 ID인지 확인 (미검증. 무효면 한도 에러가 404로 바뀜)
-2. 노출된 API 키 **로테이트** (채팅 평문 붙여넣음)
-3. `sudo npm i -g --prefix /usr/local @anthropic-ai/claude-code@latest` (`/usr/local/bin/claude`가 아직 2.1.50)
+1. 노출된 API 키 **로테이트** (채팅 평문 붙여넣음)
+2. `sudo npm i -g --prefix /usr/local @anthropic-ai/claude-code@latest` (`/usr/local/bin/claude`가 아직 2.1.50)
 
 **주의사항**
 - 사용자가 채팅에 평문으로 API 키를 붙였음 → 트랜스크립트에 남아있으므로 **로테이트 권고함**. 그 키를 코드/store에 절대 쓰지 않는다 (사용자 결정 ②)
 - 오탐 금지가 최우선: `does not support this model` / `version X or newer is required`(실제로 겪은 400)는 **절대 유료 폴백 트리거가 되면 안 됨**
-- CLI 한도 소진 시 **정확한 출력 문구는 미검증**. 패턴 후보군 + 미매칭 시 RAW 로깅으로 보완
+- CLI 한도 소진 시 **정확한 출력 문구는 여전히 미검증.** 다만 선점이 생긴 뒤로는
+  치명적이지 않음 — 계측기가 먼저 95% 를 보고 넘기므로 반응형 감지는 2차 방어선
+- **`/usage` 가 100% 일 때의 출력도 본 적 없다.** `(\d{1,3})% used` 를 보므로 숫자만
+  바뀌면 잡히지만, 문구 형태가 달라지면 `ok:false` → 선점 정지 → 반응형으로 폴백
 - 범위 외: 대화형 PTY 터미널(`main.js:1394`)은 투명 폴백 불가 (셸만 띄우고 사용자가 직접 `claude` 입력)
+- `claude-opus-5-5` 는 **실제 유효한 API 모델 ID 로 확인됨** (`models.list()` 15개 중 존재)
 
 ## 프로젝트 개요
 - **이름**: claude-cli-terminal (auto-teminel)

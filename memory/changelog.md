@@ -1,5 +1,99 @@
 # Changelog
 
+## (미배포, 2026-11-27) 구독 사용량 표시 + 임계값 도달 시 선제 전환
+
+요청: "한도풀 사용량 어떤지 확인하는것도 있어야하고, 다 채워지면 api로
+자동전환되서 사용하게 해야지"
+
+기존 폴백은 **반응형**이었다 — CLI 가 한도 에러를 뱉고 나서야 전환. 이번에
+**선제형**을 추가했다: 사용량을 미리 읽어서 임계값에 닿으면 CLI 를 아예
+실행하지 않고 API 로 보낸다.
+
+### 선결 조건 조사 — 구독 사용량을 프로그램으로 읽을 수 있나
+
+추측으로 만들면 안 되니까 실제로 다 파봤다. **없는 것들**:
+- CLI 에 `usage` 서브커맨드 없음 (`claude --help` 전수 확인)
+- `~/.claude/`, `~/.claude/state/` 에 쿼터 관련 파일 없음
+- `~/.claude.json` 의 캐시 블롭 전부 무관 — `clientDataCache`(모델 플래그),
+  `passesEligibilityCache`(추천 패스), `cachedExtraUsageDisabledReason`
+  (`"out_of_credits"` 인데 이건 추가사용량 구매에 관한 것, 구독 창과 무관)
+- 네이티브 바이너리(397MB) `strings` 에 `anthropic-ratelimit-*`,
+  `/api/oauth/*`, `unified_*`, `five_hour`, `seven_day`, `rate_limit_*` 전부 없음
+- `stream-json` 의 `result` 이벤트는 `total_cost_usd` + 토큰 수만 줌 →
+  **소비량(분자)만 알고 한도(분모)는 모름**
+
+**유일하게 작동한 것**: `claude -p "/usage" --output-format json`
+```
+Current week (all models): 43% used · resets Dec 3 at 2:59pm (Asia/Seoul)
+Current week (Fable): 3% used · resets Dec 3 at 2:59pm (Asia/Seoul)
+```
+비용 0으로 확인됨: `total_cost_usd: 0`, `num_turns: 0`, 토큰 전부 0,
+`duration_api_ms: 0`, `local_command: "usage"` → 클라이언트측 처리.
+그래서 타이머로 폴링해도 공짜다.
+
+### 추가/수정
+- **신규 `agent/usage-meter.js`** — `/usage` 를 돌려서 파싱. TTL 캐시 +
+  동시호출 dedupe. 레포 의존성 0
+- **`agent/fallback-runtime.js`** — `usageFallbackThreshold`(기본 95, 50~100
+  클램프), `noteUsageReading()`, `evaluatePreempt()`, `shouldPreemptCli()`,
+  `claimPreemptNotice()` 추가. `state()` 에 `usage`/`preempt` 노출
+- **`agent/claude-fallback.js`** — 쿨다운 fast path 옆에 선점 fast path 추가.
+  `goApi` 에 `opts.detail` 추가
+- **`agent/agent-ipc.js`** — 에이전트v2 디스패처에 선점 분기 추가
+- **`main.js`** — 10분 간격 폴러(`startUsagePoller`/`pollUsageOnce`),
+  `ai.getUsage` IPC, `ai.usageUpdated` 브로드캐스트, 임계값 설정 배선
+- **`index.html` / `renderer-fixed.js`** — 설정에 사용량 박스(퍼센트/바/초기화
+  시각/모델별 창) + 새로고침 버튼 + 임계값 입력
+- **`agent/settings-defaults.js`** — `usageFallbackThreshold: 95`
+
+### 설계 판단
+- **기본 95%, 100% 아님.** 100% 는 이미 CLI 가 에러를 내는 시점이고 그건 기존
+  반응형 경로가 처리한다. 미리 넘기는 게 선점의 요점
+- **선점은 쿨다운을 쓰지 않는다.** 계측기가 진실의 원천이고 타이머로 다시
+  읽으므로 한도 창이 초기화되면 CLI 가 스스로 돌아온다. 쿨다운을 걸면 오히려
+  초기화 후에도 유료 경로에 묶인다
+- **측정값은 메모리에만.** 재시작 후 몇 시간 전 데이터로 선점하면 안 됨
+- **30분 넘은 측정값은 stale → 선점 안 함.** 폴러가 죽으면 선점이 자동으로
+  멈춘다. 폴러 고장이 과금으로 이어지지 않는 구조
+- **"all models" 윈도우만 게이트.** 모델별 윈도우(Fable 등)가 100% 여도 다른
+  모델 작업을 선점하면 안 된다 (앱은 opus 를 쓴다). 표시는 하되 판단엔 안 씀
+- **불확실한 입력은 전부 "CLI 계속 써라".** 측정값 없음 / 파싱 실패 /
+  구독 아님 / stale / 퍼센트 null / 키 미저장 / 스위치 OFF / store 미주입.
+  측정 실패가 100% 로 둔갑해 유료 경로를 타는 일이 없게 테스트로 고정
+- **UI 도 거짓말 금지.** 측정 실패를 숫자로 표시하지 않는다. 게이트가
+  "CLI 계속 써라"로 해석하는데 UI 가 다르게 보이면 안 되기 때문
+
+### 부수 효과
+반응형 한도 감지(`usage-limit.js`)의 미검증 문구 문제가 **치명적이지 않게
+됐다.** 계측기가 먼저 95% 를 보고 넘기므로 한도 에러 문구를 만나는 게 비정상
+경로가 된다. 반응형은 2차 방어선.
+
+### 테스트
+| 스위트 | 내용 |
+|---|---|
+| `usage-meter.test.js` | 25케이스. 실제 출력 그대로를 픽스처로 박아둠 — 상류 문구가 바뀌면 이게 알려준다 |
+| `usage-threshold.test.js` | 30케이스. 돈 나가는 게이트라 "불확실 → 선점 안 함"을 전부 고정 |
+| `usage-meter-ui.test.js` | 9케이스. `renderUsageMeter` 를 원본에서 떼어내 가짜 DOM 으로. XSS 이스케이프 포함 |
+| `fallback-e2e.test.js` | 5케이스 추가. PATH 에서 가짜 claude 를 숨긴 채 선점 성공 = CLI 미실행 증거 |
+| `live/04-usage-meter.js` | 실제 CLI 측정 → 게이트. 과금 0 |
+
+**실측**: 44% (Current week, all models), 초기화 Dec 3 3pm, 윈도우 2개.
+프로브 5~10초, 캐시 적중 시 0ms.
+
+### 아직 모르는 것 (솔직히)
+- **`/usage` 가 한도 소진 시 뭐라고 출력하는지 본 적 없다.** `100% used` 로
+  나올 거라는 가정. 파서는 `(\d{1,3})% used` 를 보므로 숫자만 바뀌면 잡히지만,
+  문구 형태가 달라지면 `ok:false` → 선점 멈추고 반응형으로 되돌아간다
+- **선점이 실제로 열리는 순간을 live 로 못 봤다.** 사용량이 44% 라 임계값
+  최소치(50%) 아래였음. 열리는 쪽은 주입 테스트로만 검증됨
+
+### 커밋
+`8c7dbdf` 계측기 · `b42ac2f` 임계값 게이트 · `ab3e732` 디스패치 연결 ·
+`0dec799` 폴러+IPC · `e31c235` 설정 UI · `545e843` live 테스트
+(선행 `2f98728` 한도 감지했는데 폴백 불가일 때 안내문을 에러로 노출)
+
+---
+
 ## (미배포, 2026-11-27) 실제 API 로 폴백 검증 완료
 
 그전까지 E2E 는 API 프로바이더를 **스텁으로 가로채서** 돌렸기 때문에 실제
