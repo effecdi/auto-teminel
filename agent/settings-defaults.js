@@ -13,6 +13,11 @@ const AGENT_V2_DEFAULTS = {
     agentV2Enabled: false,
     // Claude backend: 'cli' (default, free via subscription) | 'api' (opt-in, per-token cost).
     claudeMode: 'cli',
+    // Fall back to the Anthropic API when the CLI subscription usage limit is
+    // exhausted, so work continues instead of stopping. Default ON by user
+    // decision; the effective cost gate is whether anthropicApiKey is set — with
+    // no key this does nothing and the limit error surfaces as before.
+    apiFallbackEnabled: true,
 };
 
 /**
@@ -30,6 +35,7 @@ function initAgentV2Defaults(store) {
     return {
         agentV2Enabled: store.get('agentV2Enabled', AGENT_V2_DEFAULTS.agentV2Enabled),
         claudeMode: store.get('claudeMode', AGENT_V2_DEFAULTS.claudeMode),
+        apiFallbackEnabled: store.get('apiFallbackEnabled', AGENT_V2_DEFAULTS.apiFallbackEnabled),
     };
 }
 

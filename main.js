@@ -960,6 +960,22 @@ function createWindow() {
 app.whenReady().then(() => {
     // Stage 0 — agentV2 baseline: seed default settings if absent (no behavior change).
     try { initAgentV2Defaults(store); } catch (e) { console.error('[agentV2] initDefaults failed:', e); }
+    // Usage-limit fallback runtime: inject the store + a broadcaster so deep call
+    // sites (debate-engine, the streamClaude wrapper) can read settings and notify
+    // the UI when the backend switches. Until this runs, fallback stays disabled.
+    try {
+        const { initFallbackRuntime } = require('./agent/fallback-runtime');
+        initFallbackRuntime({
+            store,
+            broadcast: (channel, msg) => {
+                for (const w of BrowserWindow.getAllWindows()) {
+                    if (!w.isDestroyed()) {
+                        try { w.webContents.send(channel, msg); } catch (_) {}
+                    }
+                }
+            },
+        });
+    } catch (e) { console.error('[fallback] initFallbackRuntime failed:', e); }
     // Stage 3 — register agentv2.* IPC (agent loop, tools, approvals). UI stays behind agentV2Enabled (default off).
     try { registerAgentV2({ ipcMain, getMainWindow: () => mainWindow, store }); } catch (e) { console.error('[agentV2] IPC register failed:', e); }
 
