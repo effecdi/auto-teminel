@@ -1,5 +1,49 @@
 # Changelog
 
+## (미배포, 2026-11-27) 실제 API 로 폴백 검증 완료
+
+그전까지 E2E 는 API 프로바이더를 **스텁으로 가로채서** 돌렸기 때문에 실제
+Anthropic API 호출은 한 번도 안 했었다. "확실히 API 키로 작업되는 거 맞냐"는
+질문에 답하기 위해 실제로 때려서 확인했고, 미검증 항목 2개가 해소됐다.
+
+### 해소된 미지수
+- **`claude-opus-5-5` 는 실제 유효한 API 모델 ID.** `models.list()` 결과 15개
+  중 포함. (그전엔 `models.json` = docs 스크래핑 산출물만 근거라 신뢰 불가였음)
+  전체 목록: `claude-fable-5-2` / `haiku-5-5` / `sonnet-5-5` / `opus-5-5` /
+  `fable-5-1` / `opus-5` / `sonnet-5` / `fable-5` / `opus-4-8` / `opus-4-7` /
+  `sonnet-4-6` / `opus-4-6` / `opus-4-5-20251101` / `haiku-4-5-20251001` /
+  `sonnet-4-5-20250929`
+- **저장된 키 인증 OK.**
+- **폴백 전체 경로가 실제 API 로 이어짐.** 가짜 `claude`(한도 에러) →
+  `streamClaudeWithFallback` → 실제 API 응답 `"폴백성공"`, 1541ms,
+  쿨다운 `+2h` 정상 기록, `ai.backendFallback{from:cli,to:api}` 1회 발행
+- **에이전트v2 의 `Orchestrator` 도 실제 키로 동작.** `status`→`token`×2→
+  `done{stopReason:'end_turn'}`
+
+### 신규 `test/fallback/live/` (⚠️ 실제 과금 — CI 금지)
+`01-key-and-model.js`(과금 0, 메타데이터) / `02-real-fallback-e2e.js` /
+`03-orchestrator.js` / `README.md`. 키는 하드코딩 없이 electron-store 에서 읽고
+없으면 중단. `maxTokens: 300` 으로 비용 상한.
+
+3개 경로(AI 채팅 / 교육모드 / `claude-cli-provider`)는 전부 동일한
+`streamClaudeWithFallback` 를 쓰므로 `02` 하나로 커버된다.
+
+### 아직도 미검증 (중요)
+- **Claude Code CLI 가 구독 한도 소진 시 실제로 출력하는 문구.** 패턴은 여전히
+  후보군이다. 실제 문구가 안 맞으면 **감지가 아예 안 돌고 폴백도 안 일어난다.**
+  유일한 보완책은 미분류 시 `RAW >>>` 콘솔 로깅 → 실제 문구 확보 후 패턴 추가
+- `agent/agent-ipc.js` 의 `cliEmit` 프록시가 CLI 종료 이벤트를 삼키고
+  `Orchestrator` 로 **인계하는 그 핸드오프 자체**. `Orchestrator` 단독 동작은
+  확인했지만 인계 경로는 `ipcMain` 이 필요해 Electron 밖에서 못 돌림
+
+### 테스트 작성 중 내가 낸 실수 (코드 버그 아님)
+- `03` 에서 `task.prompt` 로 넘겨 `"대화 내용이 없습니다"` → 실제 시그니처는
+  `{runId, conversation, projectPath, ...}` (`orchestrator.js:36`)
+- `03` 에서 `JSON.stringify(events).includes(...)` 로 검증 → 토큰이
+  `에이전트폴백O` + `K` 로 쪼개져서 오탐 FAIL. 델타를 합쳐서 검사해야 함
+- `02` 에서 `state().cooldownReason` 읽음 → 실제 필드명은 `reason`
+- Bash `cd` 가 세션에 남아 상대경로 테스트가 전부 MODULE_NOT_FOUND
+
 ## (미배포, 2026-11-27) 폴백 후속 수정 2건
 
 ### `c7b2690` Anthropic API 키 입력 검증
