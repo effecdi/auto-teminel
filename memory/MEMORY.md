@@ -5,6 +5,13 @@
 
 ## 실시간 작업 기록
 
+### 🔴 진행 중 (2026-12-07) — 원본 앱(3369) 4.15.1로 재시작
+- 사용자: "다시 켜봐" + 테스트 창(api-mode-test)은 기존 프로젝트가 안 보여서 의미 없다고 함 → 원본 앱 재시작이 맞음
+- ⚠️ 정정: 이 Claude Code 세션은 **Next 앱(3376, auto-teminel-next staging) 안에서 돎**. 원본(3369)을 재시작해도 이 세션은 안 죽음 (이전 메모리 "원본 앱 안에서 돎"은 지금은 틀림)
+- 세션 목록(`activeSessionProjects`)은 창 `closed` 이벤트에서만 저장됨 → kill 하면 복원 안 될 수 있음. 정상 종료(Cmd+Q → 확인창 [종료]) 필요
+- 재시작 전: 3369 아래 claude 8개(auto-teminel, Family-Flow, olli-recorder, naeul, weve-landing, olli_project-b2b, olli_project, rosta) 전부 유휴
+- 내가 osascript로 quit 요청하는 건 권한 분류기가 거부함 → 사용자가 Cmd+Q, 내 감시 스크립트가 종료 감지 후 dist/mac 앱 재실행
+
 ### ✅ 완료 (2026-12-07) — AI 채팅 코드 블록 렌더링 깨짐 수정 (v4.15.1 릴리스됨)
 - 사용자: "이상하게뜸;;; 니가 직접 봐라" → 테스트 인스턴스 스크린샷으로 확인
 - 증상: `renderAiMarkdown`(renderer-fixed.js)이 코드 블록 안에도 기울임/문단/목록 규칙을 적용함 → `1024 * 1024`가 `1024  1024`+기울임, 빈 줄 자리에 `<p>`, `javascript` 라벨이 첫 줄을 가림(CSS)
