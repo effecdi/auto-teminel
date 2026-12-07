@@ -49,3 +49,8 @@ CI 에는 넣지 말 것.
 - `agent/agent-ipc.js` 의 `cliEmit` 프록시가 CLI 종료 이벤트를 삼키고
   `Orchestrator` 로 인계하는 **그 핸드오프 자체.** `Orchestrator` 단독 동작은
   03 에서 확인했지만, 인계 경로는 `ipcMain` 이 필요해 Electron 밖에서 못 돌린다
+
+## 05 — "API만" 모드 (2026-12-07)
+`node test/fallback/live/05-api-only-mode.js` — `claudeMode='api'` + 실제 키로
+진짜 API 가 답하는지, 가짜 `claude` 가 **한 번도 실행되지 않는지**(마커 파일),
+폴백 알림·쿨다운이 안 남는지 확인. 토큰 소량 과금. 결과: 5/5 통과, 약 3초
