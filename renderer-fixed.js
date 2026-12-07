@@ -3954,15 +3954,29 @@ function renderAiMarkdown(text) {
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;');
 
+    // Code is pulled out into placeholders here and put back after every other
+    // rule has run. Without this, italic/bold/list/paragraph rules rewrote the
+    // INSIDE of code blocks (`1024 * 1024` -> `1024 <em> 1024...`, blank lines
+    // -> `</p><p>`). The placeholder uses \u0000 so no markdown rule can match it.
+    const _codeSlots = [];
+    const _stash = (frag) => `\u0000CODE${_codeSlots.push(frag) - 1}\u0000`;
+
     // Code blocks: ```lang\n...\n```
     html = html.replace(/```(\w*)\n([\s\S]*?)```/g, (_, lang, code) => {
         const langLabel = lang ? `<span class="code-lang-label">${lang}</span>` : '';
         const copyBtn = `<button class="code-copy-btn" onclick="copyCodeBlock(this)" title="Copy code">Copy</button>`;
-        return `<div class="code-block-wrapper">${langLabel}${copyBtn}<pre><code>${code.trim()}</code></pre></div>`;
+        return _stash(`<div class="code-block-wrapper">${langLabel}${copyBtn}<pre><code>${code.trim()}</code></pre></div>`);
+    });
+
+    // Still-open fence at the end (a reply that is mid-stream): render the tail
+    // as code too, so the half-written block doesn't flash as mangled markdown.
+    html = html.replace(/```(\w*)\n([\s\S]*)$/, (_, lang, code) => {
+        const langLabel = lang ? `<span class="code-lang-label">${lang}</span>` : '';
+        return _stash(`<div class="code-block-wrapper">${langLabel}<pre><code>${code.replace(/\s+$/, '')}</code></pre></div>`);
     });
 
     // Inline code: `...`
-    html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+    html = html.replace(/`([^`]+)`/g, (_, c) => _stash(`<code>${c}</code>`));
 
     // Tables: | head | head |\n|---|---|\n| cell | cell |
     html = html.replace(/((?:^\|.+\|$\n?){2,})/gm, (tableBlock) => {
@@ -4026,6 +4040,10 @@ function renderAiMarkdown(text) {
     // Paragraphs (double newline)
     html = html.replace(/\n\n/g, '</p><p>');
     html = '<p>' + html + '</p>';
+
+    // Put the stashed code back (after paragraph splitting, before the nesting
+    // cleanup below, which unwraps <p><div class="code-block-wrapper">).
+    html = html.replace(/\u0000CODE(\d+)\u0000/g, (_, i) => _codeSlots[Number(i)]);
 
     // Clean up empty paragraphs and fix nesting
     html = html.replace(/<p>\s*<\/p>/g, '');

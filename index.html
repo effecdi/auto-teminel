@@ -1148,6 +1148,11 @@
             left: 0;
             z-index: 1;
         }
+        /* The language label is absolutely positioned over the top-left of the
+           block; without extra top padding it covered the first line of code. */
+        .code-block-wrapper > .code-lang-label ~ pre {
+            padding-top: 40px !important;
+        }
         .code-copy-btn {
             position: absolute;
             top: 8px;
