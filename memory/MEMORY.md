@@ -16,7 +16,8 @@
 - ⚠️ 기존 `usage-limit.test.js`의 "ISO reset" 1건은 이번 변경 전부터 실패함 (미수정)
 - ✅ 실제 API 검증: `test/fallback/live/05-api-only-mode.js` 5/5 통과 (CLI 안 뜸, API 응답 ~3초)
 - ✅ v4.15.0 버전업(커밋 `64618ef`) + `npm run build` 성공 → `dist/mac` 앱 4.15.0 (asar에 새 코드 포함 확인)
-- 🔴 GitHub push/태그/릴리스는 auto mode 권한 분류기가 거부함 → 사용자 승인 필요. main이 origin보다 28커밋 앞섬. 순서: push → tag v4.15.0(64618ef) → gh release create (dmg/zip/blockmap 2개/latest-mac.yml)
+- ✅ **v4.15.0 릴리스됨** (2026-12-07, 사용자 "니가해"로 승인). 원격에 자동 모델 업데이트 커밋 `b45acac`(v4.14.3, models.json)가 있어서 push 거절 → merge(`bd4a77c`, 버전 충돌은 4.15.0 유지) → 재빌드 → push → 태그 v4.15.0=bd4a77c 확인 → Release Latest, 에셋 5개
+- ⚠️ 교훈: origin/main에 봇이 models.json 자동 커밋을 넣음 → 배포 전 `git fetch` 먼저 하고, 머지 후엔 반드시 재빌드
 - 🔴 GUI 미검증: 앱 재시작 후 설정 > Claude 백엔드 확인 필요
 
 ### ✅ 완료 (2026-11-27) — 구독 한도 소진 시 Anthropic API 키 자동 폴백
