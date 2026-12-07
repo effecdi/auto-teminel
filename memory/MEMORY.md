@@ -5,6 +5,17 @@
 
 ## 실시간 작업 기록
 
+### ✅ 완료 (2026-12-07, 미배포) — Claude 백엔드 전역 3단 모드 (자동 / CLI만 / API만)
+- 요청: "api선택적 사용할수있도록" → 사용자 선택: **1번 = 전역 설정 하나로 전부 따름** (프로젝트별/메시지별 아님)
+- 백업 지점: `e2ef565` → 커밋 `66dc1ce`(기능) `df3f3ab`(테스트)
+- 새 store 키 없음. 매핑: 자동=`claudeMode:'cli'`+`apiFallbackEnabled:true` / CLI만=`cli`+`false` / API만=`claudeMode:'api'`
+- 고친 버그: AI채팅·교육모드(`streamClaudeWithFallback`)가 `claudeMode='api'`를 무시하고 CLI 쓰던 것 → `agent/claude-fallback.js` 맨 앞 fast path (`rt.isApiModeActive()`)
+- API만인데 키 없음 → 과금 0, CLI로 처리 + 토스트 1회 (`mode-api-no-key`)
+- 설정 UI: `#claudeBackendMode` 셀렉트, 기존 `#apiFallbackEnabled` 체크박스 유지 + 양방향 동기화 (`bindClaudeBackendModeSync`)
+- 테스트: `node test/fallback/backend-mode.test.js` (11케이스 통과)
+- ⚠️ 기존 `usage-limit.test.js`의 "ISO reset" 1건은 이번 변경 전부터 실패함 (미수정)
+- 🔴 GUI 미검증 + 버전업/빌드/릴리스 안 함 → 사용자 확인 필요
+
 ### ✅ 완료 (2026-11-27) — 구독 한도 소진 시 Anthropic API 키 자동 폴백
 
 승인된 계획: `~/.claude/plans/golden-coalescing-nebula.md`
