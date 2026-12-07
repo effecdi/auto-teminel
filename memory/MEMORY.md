@@ -14,7 +14,10 @@
 - 설정 UI: `#claudeBackendMode` 셀렉트, 기존 `#apiFallbackEnabled` 체크박스 유지 + 양방향 동기화 (`bindClaudeBackendModeSync`)
 - 테스트: `node test/fallback/backend-mode.test.js` (11케이스 통과)
 - ⚠️ 기존 `usage-limit.test.js`의 "ISO reset" 1건은 이번 변경 전부터 실패함 (미수정)
-- 🔴 GUI 미검증 + 버전업/빌드/릴리스 안 함 → 사용자 확인 필요
+- ✅ 실제 API 검증: `test/fallback/live/05-api-only-mode.js` 5/5 통과 (CLI 안 뜸, API 응답 ~3초)
+- ✅ v4.15.0 버전업(커밋 `64618ef`) + `npm run build` 성공 → `dist/mac` 앱 4.15.0 (asar에 새 코드 포함 확인)
+- 🔴 GitHub push/태그/릴리스는 auto mode 권한 분류기가 거부함 → 사용자 승인 필요. main이 origin보다 28커밋 앞섬. 순서: push → tag v4.15.0(64618ef) → gh release create (dmg/zip/blockmap 2개/latest-mac.yml)
+- 🔴 GUI 미검증: 앱 재시작 후 설정 > Claude 백엔드 확인 필요
 
 ### ✅ 완료 (2026-11-27) — 구독 한도 소진 시 Anthropic API 키 자동 폴백
 
