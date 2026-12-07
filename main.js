@@ -1414,6 +1414,41 @@ function spawnPtyForProject(projectId, projectPath, claudeArgs, cols, rows, clau
         // and corrupts Korean/multibyte (esp. on paste). Force a UTF-8 locale.
         const utf8Locale = /UTF-?8$/i.test(cleanEnv.LANG || '') ? cleanEnv.LANG : 'en_US.UTF-8';
 
+        // "API만" 모드(claudeMode === 'api') + 키 저장됨 → 터미널 claude 도 API 키로 돌게
+        // ANTHROPIC_API_KEY 주입. claude CLI 는 이 env 가 있으면 구독 로그인보다 우선 사용
+        // (apiKeySource=ANTHROPIC_API_KEY 실측 확인, CLI 2.1.337). 다른 모드면 손대지 않음.
+        try {
+            const termApiKey = String(store.get('anthropicApiKey', '') || '').trim();
+            if (store.get('claudeMode', 'cli') === 'api' && termApiKey) {
+                cleanEnv.ANTHROPIC_API_KEY = termApiKey;
+                console.log(`[Main] PTY ${projectId}: API만 모드 → ANTHROPIC_API_KEY 주입`);
+                // 인터랙티브 claude 는 env 키를 처음 보면 "Do you want to use this API key?"
+                // (기본 No) 를 묻는데 터미널이 read-only 라 답 못 함 → 신뢰 사전등록처럼
+                // ~/.claude.json customApiKeyResponses.approved 에 키 끝 20자 미리 등록.
+                try {
+                    const cjPath = path.join(os.homedir(), '.claude.json');
+                    const cj = JSON.parse(fs.readFileSync(cjPath, 'utf-8'));
+                    const tail = termApiKey.slice(-20);
+                    const r = cj.customApiKeyResponses || { approved: [], rejected: [] };
+                    r.approved = Array.isArray(r.approved) ? r.approved : [];
+                    r.rejected = Array.isArray(r.rejected) ? r.rejected : [];
+                    if (!r.approved.includes(tail) || r.rejected.includes(tail)) {
+                        if (!r.approved.includes(tail)) r.approved.push(tail);
+                        r.rejected = r.rejected.filter(x => x !== tail);
+                        cj.customApiKeyResponses = r;
+                        const tmp = cjPath + '.tmp-' + process.pid;
+                        fs.writeFileSync(tmp, JSON.stringify(cj, null, 2), 'utf-8');
+                        fs.renameSync(tmp, cjPath);
+                        console.log('[Main] API 키 사전 승인 등록 (~/.claude.json)');
+                    }
+                } catch (e) {
+                    console.warn(`[Main] API key pre-approve skipped: ${e.message}`);
+                }
+            }
+        } catch (e) {
+            console.warn(`[Main] API key inject skipped: ${e.message}`);
+        }
+
         const proc = pty.spawn(shell, shellArgs, {
             name: 'xterm-256color',
             cols: cols || 120,
