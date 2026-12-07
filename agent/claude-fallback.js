@@ -18,6 +18,9 @@ const { streamClaude } = require('../ai-clients');
 const { classifyCliFailure } = require('./usage-limit');
 const rt = require('./fallback-runtime');
 
+// One notice per app run when "API만" is selected without a key.
+let _warnedApiModeNoKey = false;
+
 const FALLBACK_MARKER =
     '\n\n---\n⚠️ 구독 사용량 한도에 도달해 Anthropic API 키로 전환합니다. (토큰당 과금)\n---\n\n';
 
@@ -85,7 +88,8 @@ function streamClaudeWithFallback(history, callbacks, options = {}) {
         const apiKey = rt.getApiKey();
         const until = opts.skipNote ? rt.getCooldownUntil() : rt.noteUsageLimit(cls);
 
-        rt.notifyFallback({
+        // "API만" mode is the user's own choice, not a fallback: no notice.
+        if (!opts.silent) rt.notifyFallback({
             from: 'cli', to: 'api', reason: (cls && cls.reason) || 'usage-limit',
             resetAt: cls ? cls.resetAt : null, cooldownUntil: until,
             partialDiscarded: streamedChars > 0,
@@ -99,12 +103,13 @@ function streamClaudeWithFallback(history, callbacks, options = {}) {
         // because streamClaude's onError only fires with an empty fullText.
         if (streamedChars > 0) onToken(FALLBACK_MARKER);
 
+        const errPrefix = opts.errPrefix || 'API 폴백도 실패: ';
         let ClaudeApiProvider;
         try {
             // Lazy: keeps @anthropic-ai/sdk off the startup path.
             ClaudeApiProvider = require('./providers/claude-api-provider').ClaudeApiProvider;
         } catch (e) {
-            return done(() => cb.onError(new Error('API 폴백도 실패: SDK 로드 불가 — ' + (e && e.message ? e.message : String(e)))));
+            return done(() => cb.onError(new Error(errPrefix + 'SDK 로드 불가 — ' + (e && e.message ? e.message : String(e)))));
         }
 
         const provider = new ClaudeApiProvider(apiKey, { model: rt.getApiModel() });
@@ -113,13 +118,28 @@ function streamClaudeWithFallback(history, callbacks, options = {}) {
                 onToken,
                 onComplete: (text) => done(() => cb.onComplete(text)),
                 onError: (err) => done(() => cb.onError(new Error(
-                    'API 폴백도 실패: ' + (err && err.message ? err.message : String(err))
+                    errPrefix + (err && err.message ? err.message : String(err))
                 ))),
             }, options);
         } catch (e) {
-            return done(() => cb.onError(new Error('API 폴백도 실패: ' + (e && e.message ? e.message : String(e)))));
+            return done(() => cb.onError(new Error(errPrefix + (e && e.message ? e.message : String(e)))));
         }
     };
+
+    // "API만" mode (settings > Claude 백엔드): the user chose the API for every
+    // request, so the CLI is never spawned. Requires a stored key — without one,
+    // isApiModeActive() is false and the request stays on the free CLI below.
+    if (rt.isApiModeActive()) {
+        goApi({ reason: 'mode-api', resetAt: null, matched: 'mode-api', raw: '' },
+              { silent: true, skipNote: true, errPrefix: 'API 호출 실패: ' });
+        return handle;
+    }
+    if (rt.isApiModeMissingKey() && !_warnedApiModeNoKey) {
+        _warnedApiModeNoKey = true;
+        console.warn('[fallback] claudeMode=api but no anthropicApiKey — using the subscription CLI');
+        rt.notifyFallback({ from: 'api', to: 'cli', reason: 'mode-api-no-key',
+            detail: '"API만" 모드인데 Anthropic API 키가 없어 구독 CLI로 처리합니다.' });
+    }
 
     // Cooldown fast path: the CLI is known-exhausted, so don't pay a slow
     // re-failure for every request inside the limit window.

@@ -80,6 +80,23 @@ function isFallbackEnabled() {
     return true;
 }
 
+/**
+ * "API만" mode chosen in settings (claudeMode === 'api') AND a key is stored.
+ * Without a key this is false, so the request stays on the free CLI and
+ * nothing can bill.
+ */
+function isApiModeActive() {
+    if (!_store) return false;
+    if (getSetting('claudeMode', 'cli') !== 'api') return false;
+    return !!getSetting('anthropicApiKey', '');
+}
+
+/** claudeMode === 'api' was chosen but no key is stored (request stays on CLI). */
+function isApiModeMissingKey() {
+    if (!_store) return false;
+    return getSetting('claudeMode', 'cli') === 'api' && !getSetting('anthropicApiKey', '');
+}
+
 function getApiKey() { return getSetting('anthropicApiKey', ''); }
 function getApiModel() { return getSetting('claudeApiModel', '') || undefined; }
 
@@ -239,6 +256,8 @@ function notifyFallback(payload) {
 module.exports = {
     initFallbackRuntime,
     isFallbackEnabled,
+    isApiModeActive,
+    isApiModeMissingKey,
     getApiKey,
     getApiModel,
     isCoolingDown,

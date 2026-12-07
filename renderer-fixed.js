@@ -1510,6 +1510,11 @@ function openSettings() {
         // from the backend (ai.getSettings only returns a boolean), so the stored
         // key can't be read back out of the renderer.
         document.getElementById('apiFallbackEnabled').checked = ai.apiFallbackEnabled !== false;
+        // Claude backend 3-way mode, mapped onto the existing keys:
+        // auto = claudeMode 'cli' + fallback on / cli = 'cli' + fallback off / api = 'api'
+        document.getElementById('claudeBackendMode').value =
+            ai.claudeMode === 'api' ? 'api' : (ai.apiFallbackEnabled !== false ? 'auto' : 'cli');
+        bindClaudeBackendModeSync();
         const _akEl = document.getElementById('anthropicApiKey');
         _akEl.value = '';
         _akEl.placeholder = ai.hasAnthropicApiKey ? '저장됨 — 변경할 때만 새로 입력' : '미저장 — sk-ant-...';
@@ -1619,6 +1624,7 @@ async function saveSettings() {
         aiMaxRounds,
         aiIncludeSource,
         apiFallbackEnabled: document.getElementById('apiFallbackEnabled').checked,
+        claudeMode: document.getElementById('claudeBackendMode').value === 'api' ? 'api' : 'cli',
         usageFallbackThreshold: document.getElementById('usageFallbackThreshold').value
     };
     // Blank Anthropic key field = "keep the stored key". Only send the property
@@ -4655,8 +4661,33 @@ async function clearCliCooldown() {
 }
 
 // Backend switch notification (main.js broadcasts to every window).
+/**
+ * Keep the backend-mode select and the auto-fallback checkbox consistent.
+ * auto <-> checkbox on, cli <-> checkbox off. In "api" the checkbox is moot
+ * (nothing to fall back to) and is left as-is so switching back restores it.
+ */
+let _claudeBackendModeBound = false;
+function bindClaudeBackendModeSync() {
+    if (_claudeBackendModeBound) return;
+    const sel = document.getElementById('claudeBackendMode');
+    const cb = document.getElementById('apiFallbackEnabled');
+    if (!sel || !cb) return;
+    _claudeBackendModeBound = true;
+    sel.addEventListener('change', () => {
+        if (sel.value === 'auto') cb.checked = true;
+        else if (sel.value === 'cli') cb.checked = false;
+    });
+    cb.addEventListener('change', () => {
+        if (sel.value !== 'api') sel.value = cb.checked ? 'auto' : 'cli';
+    });
+}
+
 ipcRenderer.on('ai.backendFallback', (event, payload = {}) => {
     const reason = payload.reason || 'usage-limit';
+    if (reason === 'mode-api-no-key') {
+        showToast(payload.detail || '"API만" 모드인데 API 키가 없어 구독 CLI로 처리합니다', 'error');
+        return;
+    }
     if (reason === 'usage-limit-disabled') {
         showToast('구독 사용량 한도 도달. 설정에서 Anthropic API 키를 등록하면 자동으로 이어서 작업합니다', 'error');
         return;

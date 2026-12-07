@@ -2523,7 +2523,16 @@
                         <button class="btn-secondary" onclick="clearAnthropicKey()">저장된 키 삭제</button>
                         <span id="anthropicKeyStatus" style="font-size:11px; color:var(--text-secondary);"></span>
                     </div>
-                    <small>평소에는 Claude 구독(CLI OAuth)을 쓰므로 이 키는 사용되지 않습니다. 구독 사용량 한도에 걸렸을 때만 사용됩니다. 빈 칸으로 저장하면 기존 키가 유지됩니다(삭제는 전용 버튼). Get from <a href="https://console.anthropic.com/settings/keys" style="color:var(--accent);" target="_blank">Anthropic Console</a>.</small>
+                    <small>"자동" 모드에서는 평소 Claude 구독(CLI OAuth)을 쓰고, 구독 사용량 한도에 걸렸을 때만 이 키를 사용합니다. "API만" 모드에서는 항상 이 키를 사용합니다. 빈 칸으로 저장하면 기존 키가 유지됩니다(삭제는 전용 버튼). Get from <a href="https://console.anthropic.com/settings/keys" style="color:var(--accent);" target="_blank">Anthropic Console</a>.</small>
+                </div>
+                <div class="form-group">
+                    <label>Claude 백엔드</label>
+                    <select id="claudeBackendMode" class="form-select">
+                        <option value="auto">자동 — 구독 CLI, 한도 차면 API로 전환 (기본)</option>
+                        <option value="cli">CLI만 — 구독만 사용, API 절대 안 씀</option>
+                        <option value="api">API만 — 항상 Anthropic API 키 사용 (토큰당 과금)</option>
+                    </select>
+                    <small>AI 채팅 · 교육모드 · 에이전트 전부 이 설정을 따릅니다. "API만"인데 키가 없으면 과금 없이 구독 CLI로 처리합니다. 대화형 터미널은 해당 없음.</small>
                 </div>
                 <div class="form-group">
                     <label>
