@@ -1,5 +1,7 @@
 # Claude CLI Terminal
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 **멀티 프로젝트 Claude CLI 터미널** — 시스템에 설치된 `claude` 명령어를 Electron 터미널 에뮬레이터로 구동합니다.
 
 ## 사전 요구 사항
@@ -134,3 +136,11 @@ npm run build:mac    # macOS
 npm run build:win    # Windows
 npm run build:linux  # Linux
 ```
+
+## 기여하기
+
+버그 제보, 기능 제안, PR 모두 환영해요. [CONTRIBUTING.md](CONTRIBUTING.md)를 먼저 읽어 주세요.
+
+## 라이선스
+
+[MIT](LICENSE) © 2026 BBODI — 누구나 자유롭게 쓰고, 고치고, 배포할 수 있어요.
