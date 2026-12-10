@@ -72,6 +72,14 @@
     "electron",
     "multi-project"
   ],
-  "author": "",
-  "license": "MIT"
+  "author": "BBODI",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/effecdi/auto-teminel"
+  },
+  "bugs": {
+    "url": "https://github.com/effecdi/auto-teminel/issues"
+  },
+  "homepage": "https://github.com/effecdi/auto-teminel#readme"
 }
